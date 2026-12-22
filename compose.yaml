@@ -1,0 +1,12 @@
+services:
+  twiggy:
+    build:
+      context: .
+      dockerfile: optional/Dockerfile
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - twiggy-data:/store
+    restart: unless-stopped
+volumes:
+  twiggy-data:

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Genie • Twiggy</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <strong><span class="logo">✦</span>twiggy</strong
+        ><span class="divider"></span
+        ><button id="location">⌖ <span id="city">Bengaluru</span> ﹀</button>
+        <div class="space"></div>
+        <button id="profile">My profile</button
+        ><button id="auth">Sign in</button>
+      </div>
+    </header>
+    <main>
+      <section>
+        <div class="title">
+          <span class="genie">✦</span><b>Genie</b><small>● Online</small>
+          <div class="space"></div>
+          <button id="reset">＋ New chat</button>
+        </div>
+        <div id="thread" aria-live="polite">
+          <div id="welcome">
+            <img
+              src="/bowl.svg"
+              width="198"
+              height="138"
+              alt="A bowl of noodles with chopsticks"
+            />
+            <h1>What are you <em>craving?</em></h1>
+            <p>
+              Tell me your mood, budget or dietary needs.<br />I’ll find a match
+              and ask before ordering.
+            </p>
+            <div class="suggestions">
+              <button
+                data-q="Something spicy under ₹300 in 30 minutes, no peanuts"
+              >
+                <i>🌶️</i>Spicy under ₹300
+              </button>
+              <button data-q="Get me a mild vegetarian lunch">
+                <i>🥗</i>Light veg lunch
+              </button>
+              <button data-q="Find South Indian food in 30 minutes">
+                <i>⏱️</i>Here in 30 min
+              </button>
+              <button data-q="A dessert under ₹200">
+                <i>🍨</i>Something sweet
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          <form id="composer">
+            <input
+              id="prompt"
+              maxlength="600"
+              placeholder="Ask Genie for anything delicious…"
+              required
+              autocomplete="off"
+            /><button
+              type="button"
+              id="mic"
+              title="Voice ordering"
+              aria-label="Voice ordering"
+            >
+              <svg
+                width="20"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+              </svg></button
+            ><button id="send" aria-label="Send">↑</button>
+          </form>
+          <div class="hint">
+            Genie checks your preferences before adding dishes.
+          </div>
+        </div>
+      </section>
+      <aside>
+        <article>
+          <div class="title">
+            <b>Your cart</b><span id="count">0</span>
+            <div class="space"></div>
+            <button id="clear" hidden>Clear</button>
+          </div>
+          <div id="cart"></div>
+          <div id="budget"></div>
+        </article>
+        <article class="prefs">
+          <div class="row">
+            <b>Your preferences</b><button id="edit">Edit</button>
+          </div>
+          <div id="tags"></div>
+          <p id="address"></p>
+        </article>
+        <div id="track"></div>
+      </aside>
+    </main>
+    <dialog>
+      <form id="settings">
+        <div class="row">
+          <h2 id="heading"></h2>
+          <button type="button" id="close">✕</button>
+        </div>
+        <fieldset id="credentials">
+          <label>Email<input name="email" type="email" required /></label
+          ><label
+            >Password<input
+              name="password"
+              type="password"
+              minlength="8"
+              required
+          /></label>
+        </fieldset>
+        <fieldset id="details">
+          <label
+            >City<select name="city">
+              <option>Bengaluru</option>
+              <option>Mumbai</option>
+              <option>Delhi</option>
+              <option>Hyderabad</option>
+              <option>Chennai</option>
+              <option>Pune</option>
+            </select></label
+          >
+          <label
+            >Delivery address<input name="address" required maxlength="250"
+          /></label>
+          <div class="row">
+            <label
+              >Latitude<input
+                name="lat"
+                type="number"
+                step="any"
+                placeholder="City centre" /></label
+            ><label
+              >Longitude<input
+                name="lng"
+                type="number"
+                step="any"
+                placeholder="City centre"
+            /></label>
+          </div>
+          <label
+            >Diet<select name="diet">
+              <option value="veg">Vegetarian</option>
+              <option value="jain">Jain</option>
+              <option value="eggetarian">Eggetarian</option>
+              <option value="nonveg">Non-vegetarian</option>
+            </select></label
+          >
+          <label
+            >Allergens, comma separated<input
+              name="allergens"
+              placeholder="peanut, gluten, dairy"
+          /></label>
+          <label
+            >Budget (₹)<input
+              name="budget"
+              type="number"
+              min="1"
+              max="100000"
+              required
+          /></label>
+          <small
+            >Saving preferences clears your cart. ETA uses the city centre
+            unless you enter coordinates.</small
+          >
+        </fieldset>
+        <p id="error"></p>
+        <button class="primary" id="save"></button
+        ><button id="switch" type="button"></button>
+      </form>
+    </dialog>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

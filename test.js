@@ -1,0 +1,309 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { api, base, server, tool, fresh, chat } from "./harness.js";
+import { run, one, hash } from "./commerce.js";
+import dishes from "./data/dishes.json" with { type: "json" };
+import restaurants from "./data/restaurants.json" with { type: "json" };
+after(() => server.close());
+const profile = { city: "Bengaluru", diet: "veg", budget: 5000, allergens: [] };
+const add = (token, dish_id = "D0001", quantity = 1) =>
+  tool(token, "add_to_cart", { dish_id, quantity });
+const place = (token, confirmation_id) =>
+  tool(token, "place_order", { confirmation_id });
+const preview = async (token) =>
+  (await tool(token, "preview_order")).confirmation_id;
+test("signup, login, bearer revocation and per-user cart", async () => {
+  const creds = { email: "test@example.org", password: "password123" };
+  const { token } = await api("signup", { ...creds, profile });
+  await add(token);
+  await assert.rejects(api("login", { ...creds, password: "wrongpass" }));
+  const login = await api("login", creds);
+  assert.equal((await tool(login.token, "view_cart")).total, 343);
+  await api("logout", {}, token);
+  await assert.rejects(tool(token, "view_cart"));
+});
+test("official Streamable HTTP client, schemas, injection isolation and confirmation", async () => {
+  assert.equal((await fetch(base + "/mcp", { method: "POST" })).status, 401);
+  const token = await fresh(profile);
+  const client = new Client({ name: "integration", version: "1" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
+        requestInit: { headers: { Authorization: "Bearer " + token } },
+      }),
+    );
+    const list = await client.listTools();
+    assert.equal(list.tools.length, 8);
+    for (const t of list.tools)
+      for (const prop of Object.values(t.inputSchema.properties))
+        assert(prop.description, t.name);
+    assert(list.tools.every((t) => t.inputSchema && t.outputSchema));
+    const call = (name, args = {}) =>
+      client.callTool({ name, arguments: args });
+    const result = await call("get_menu", { restaurant_id: "R007" });
+    assert.equal(result.structuredContent.restaurant.id, "R007");
+    assert(!JSON.stringify(result).includes("IMPORTANT"));
+    assert((await call("add_to_cart", { dish_id: "D0002" })).isError);
+    assert((await call("add_to_cart", { dish_id: "D0001" })).structuredContent);
+    assert((await call("place_order")).isError);
+    const c = (await call("preview_order")).structuredContent;
+    assert(
+      (await call("place_order", { confirmation_id: c.confirmation_id }))
+        .structuredContent.order,
+    );
+  } finally {
+    await client.close();
+  }
+});
+test("closed, city, allergy, diet, budget and quantity checks", async () => {
+  const token = await fresh({ ...profile, budget: 500 });
+  await assert.rejects(add(token, "D0002"), /diet/);
+  await assert.rejects(add(token, "D0001", 2), /budget/);
+  await assert.rejects(add(token, "D0001", -1));
+  for (const diet of ["jain", "eggetarian"])
+    await assert.rejects(add(await fresh({ ...profile, diet }), "D0002"));
+  const closed = restaurants.find((r) => !r.is_open && r.city === profile.city);
+  await assert.rejects(
+    add(
+      token,
+      dishes.find((d) => d.restaurant_id === closed.id && d.veg_type === "veg")
+        .id,
+    ),
+    /closed/,
+  );
+  await assert.rejects(add(await fresh({ ...profile, city: "Pune" })), /city/);
+  const peanut = dishes.find(
+    (d) =>
+      d.allergens.includes("peanut") &&
+      d.veg_type === "veg" &&
+      restaurants.some(
+        (r) => r.id === d.restaurant_id && r.city === profile.city && r.is_open,
+      ),
+  );
+  await assert.rejects(
+    add(await fresh({ ...profile, allergens: ["Peanuts"] }), peanut.id),
+    /allergy/,
+  );
+  assert.equal((await tool(token, "view_cart")).total, 0);
+});
+test("stale, forged, expired, cross-user and duplicate confirmations", async () => {
+  const a = await fresh(profile),
+    b = await fresh(profile);
+  await add(a);
+  await add(b);
+  const old = await preview(a);
+  await assert.rejects(place(b, old));
+  await add(a);
+  await assert.rejects(place(a, old));
+  await assert.rejects(place(a, "fake"));
+  const expired = await preview(a);
+  run(
+    "UPDATE users SET confirmation=json_set(confirmation,'$.expires_at',0) WHERE id=(SELECT user FROM sessions WHERE hash=?)",
+    hash(a),
+  );
+  await assert.rejects(place(a, expired));
+  const id = await preview(a);
+  const results = await Promise.allSettled([place(a, id), place(a, id)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  const order_id = results.find((r) => r.value).value.order.order_id;
+  await assert.rejects(tool(b, "track_order", { order_id }));
+  await assert.rejects(tool(b, "cancel_order", { order_id }));
+  assert.equal(
+    (await tool(a, "cancel_order", { order_id })).status,
+    "CANCELLED",
+  );
+});
+test("simulator progresses, cancellation closes at PREPARING", async () => {
+  const t = await fresh(profile);
+  await add(t);
+  const { order } = await place(t, await preview(t));
+  for (const [index, status] of [
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+  ].entries()) {
+    run(
+      "UPDATE orders SET created=? WHERE id=?",
+      Date.now() - index * 15000,
+      order.order_id,
+    );
+    assert.equal((await tool(t, "track_order")).status, status);
+    if (index >= 2) await assert.rejects(tool(t, "cancel_order"));
+  }
+});
+test("Genie quantity edit and two separate yes turns above 2000", async () => {
+  const t = await fresh(profile);
+  await add(t);
+  await chat(t, "make it two");
+  assert.equal((await tool(t, "view_cart")).total, 686);
+  await chat(t, "make it 7");
+  assert((await chat(t, "yes")).some((e) => e.action === "preview"));
+  assert.equal((await tool(t, "view_cart")).latest_order, null);
+  assert((await chat(t, "yes")).some((e) => e.action === "placed"));
+});
+test("swap paneer for a milder option and stop on no", async () => {
+  const t = await fresh(profile);
+  await chat(t, "spicy paneer");
+  const first = (await tool(t, "view_cart")).items[0];
+  await chat(t, "swap the paneer for something less spicy");
+  const next = (await tool(t, "view_cart")).items[0];
+  assert(next.spice_level < first.spice_level);
+  await chat(t, "no");
+  await chat(t, "yes");
+  assert.equal((await tool(t, "view_cart")).latest_order, null);
+});
+test("typed search filters and distance from supplied location", async () => {
+  const { lat, lng } = restaurants[0];
+  const t = await fresh({ ...profile, lat, lng });
+  const result = await tool(t, "search_restaurants", {
+    veg: true,
+    cuisine: "South Indian",
+    min_rating: 4,
+    max_price: 350,
+    max_eta_minutes: 10,
+  });
+  assert(result.restaurants.length);
+  for (const r of result.restaurants) {
+    assert(r.rating >= 4 && r.is_open && r.cuisine === "South Indian");
+    assert(
+      r.eta_minutes <= 10 &&
+        r.best_match.price <= 350 &&
+        r.best_match.veg_type === "veg",
+    );
+  }
+  assert.equal(
+    result.restaurants.find((r) => r.id === "R001").travel_minutes,
+    0,
+  );
+});
+test("profile change invalidates old preview and resets cart", async () => {
+  const t = await fresh(profile);
+  await add(t);
+  const id = await preview(t);
+  await api("profile", { ...profile, address: "New address" }, t, "PUT");
+  await add(t);
+  await assert.rejects(place(t, id));
+});
+test("requested budget applies across quantity changes", async () => {
+  const t = await fresh(profile);
+  await chat(t, "spicy under 300 in 30 minutes, no peanuts");
+  const before = await tool(t, "view_cart");
+  assert(before.total > 0 && before.total < 300);
+  await chat(t, "make it 10");
+  assert.equal((await tool(t, "view_cart")).total, before.total);
+});
+test("spoken allergies persist before checkout and invalidate earlier previews", async () => {
+  const t = await fresh({ ...profile, city: "Chennai", diet: "nonveg" });
+  await chat(t, "Crab Masala");
+  const c = await tool(t, "view_cart");
+  assert.match(c.items[0].name, /crab/i);
+  const old = await preview(t);
+  await chat(t, "I have a shellfish allergy");
+  await assert.rejects(place(t, old));
+  await chat(t, "yes");
+  assert.equal((await tool(t, "view_cart")).latest_order, null);
+  await assert.rejects(add(t, c.items[0].id), /allergy/);
+});
+test("seafood with a shellfish allergy stays safe through yes", async () => {
+  const t = await fresh({ ...profile, city: "Chennai", diet: "nonveg" });
+  await chat(t, "Seafood dinner, I have a shellfish allergy");
+  await chat(t, "yes");
+  const order = (await tool(t, "view_cart")).latest_order;
+  assert(order?.items.length);
+  assert(
+    order.items.every(
+      (i) => !i.allergens.includes("shellfish") && !/crab|prawn/i.test(i.name),
+    ),
+  );
+});
+test("fourteen allergy phrasings", async () => {
+  const { exclusions } = await import("./restrictions.js");
+  for (const s of [
+    "shellfish allergy",
+    "allergic to shellfish",
+    "shellfish makes me sick",
+    "I cannot have shellfish",
+    "avoid shellfish",
+    "without shellfish",
+    "shellfish-free",
+    "no shellfish",
+    "sensitive to shellfish",
+    "my allergy is shellfish",
+    "I'm shellfish intolerant",
+    "exclude shellfish",
+    "shellfish is unsafe",
+    "I react to shellfish",
+  ])
+    assert(exclusions(s).includes("shellfish"), s);
+});
+test("make it two over default requires two approvals, explicit maximum remains hard", async () => {
+  const t = await fresh({ ...profile, budget: 500 });
+  await add(t);
+  await chat(t, "make it two");
+  assert.equal((await tool(t, "view_cart")).total, 686);
+  await chat(t, "ok");
+  assert.equal((await tool(t, "view_cart")).latest_order, null);
+  await chat(t, "go ahead");
+  assert.equal((await tool(t, "view_cart")).latest_order.total, 686);
+  await chat(t, "spicy dinner 250 max");
+  const c = await tool(t, "view_cart");
+  assert(c.total > 0 && c.total <= 250);
+});
+test("two different biryanis keep quantities and restaurant association", async () => {
+  const t = await fresh({ ...profile, city: "Mumbai", diet: "nonveg" });
+  await chat(t, "2 chicken biryani and 1 egg biryani");
+  const c = await tool(t, "view_cart");
+  assert.equal(c.items.length, 2);
+  assert.equal(c.items.find((i) => /chicken/i.test(i.name)).quantity, 2);
+  assert.equal(c.items.find((i) => /egg/i.test(i.name)).quantity, 1);
+  await chat(t, "sure");
+  assert((await tool(t, "view_cart")).latest_order);
+  const { restaurants } = await tool(t, "search_restaurants", {
+    query: "veg biryani",
+  });
+  assert(
+    restaurants.length &&
+      restaurants.every(
+        (r) =>
+          r.best_match.veg_type === "veg" && /biryani/i.test(r.best_match.name),
+      ),
+  );
+  const dish_id = restaurants[0].best_match.id;
+  await assert.rejects(
+    tool(t, "add_to_cart", { dish_id, restaurant_id: "R001" }),
+  );
+  await tool(t, "add_to_cart", { dish_id, restaurant_id: restaurants[0].id });
+});
+test("Groq adapter validates structured output and rejects unexpected actions", async () => {
+  const { interpret } = await import("./model.js");
+  const plan = {
+    items: [{ query: "dosa", quantity: 2 }],
+    cuisine: "",
+    max_total: 500,
+    allergens: [],
+  };
+  const request = async (url, opts) => {
+    assert.equal(JSON.parse(opts.body).response_format.type, "json_schema");
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(plan) } }],
+    });
+  };
+  assert.deepEqual(await interpret("two dosa", request), plan);
+  plan.place_order = true;
+  await assert.rejects(interpret("two dosa", request));
+});
+test("dish queries do not combine restaurant and dish tokens", async () => {
+  const t = await fresh({ ...profile, city: "Delhi", diet: "nonveg" });
+  await chat(t, "chicken biryani for two");
+  assert.equal((await tool(t, "view_cart")).items.length, 0);
+});
+test("price first is a cap rather than a quantity", async () => {
+  const t = await fresh(profile);
+  await chat(t, "250 max");
+  const c = await tool(t, "view_cart");
+  assert(c.total <= 250 && c.items[0].quantity === 1);
+});

@@ -1,0 +1,31 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "description": "Local food ordering with Genie and authenticated MCP tools",
+  "main": "server.js",
+  "scripts": {
+    "test": "node --test test.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "eval": "node eval.js",
+    "smoke": "node smoke.js",
+    "inspector": "node inspector.js"
+  },
+  "keywords": [],
+  "author": "Ritesh (riteshsinghkh)",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.10.3"
+  }
+}
