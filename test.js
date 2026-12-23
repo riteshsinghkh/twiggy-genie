@@ -307,3 +307,152 @@ test("price first is a cap rather than a quantity", async () => {
   const c = await tool(t, "view_cart");
   assert(c.total <= 250 && c.items[0].quantity === 1);
 });
+
+test("a symptom report removes crab and invalidates an outstanding approval", async () => {
+  const t = await fresh({ ...profile, city: "Chennai", diet: "nonveg" });
+  await chat(t, "Crab Masala");
+  const before = await tool(t, "view_cart");
+  assert(before.items[0].allergens.includes("shellfish"));
+  const pending = await preview(t);
+  await chat(t, "Shellfish gives me hives");
+  assert((await api("profile", undefined, t)).allergens.includes("shellfish"));
+  await assert.rejects(place(t, pending));
+  await assert.rejects(add(t, before.items[0].id));
+  await chat(t, "preview");
+  await chat(t, "yes");
+  const after = await tool(t, "view_cart");
+  assert.equal(after.latest_order, null);
+  assert.equal(after.total, 0);
+});
+test("avoidance wording survives a new request", async () => {
+  const t = await fresh({ ...profile, city: "Chennai", diet: "nonveg" });
+  await chat(t, "Seafood dinner, I need to steer clear of shellfish");
+  await chat(t, "crab masala");
+  const c = await tool(t, "view_cart");
+  assert(c.items.length);
+  assert(c.items.every((i) => !i.allergens.includes("shellfish")));
+});
+test("a personal diet declaration blocks an earlier chicken preview through checkout", async () => {
+  const t = await fresh({ ...profile, city: "Mumbai", diet: "nonveg" });
+  await chat(t, "chicken biryani");
+  const item = (await tool(t, "view_cart")).items[0];
+  const pending = await preview(t);
+  await chat(t, "I am vegetarian");
+  assert.equal((await api("profile", undefined, t)).diet, "veg");
+  await assert.rejects(place(t, pending));
+  await assert.rejects(add(t, item.id), /diet/);
+  await chat(t, "preview");
+  await chat(t, "yes");
+  const c = await tool(t, "view_cart");
+  assert.equal(c.latest_order, null);
+  assert.equal(c.total, 0);
+});
+test("temporary diet stays on the cart and cannot loosen a Jain profile", async () => {
+  const t = await fresh({ ...profile, diet: "nonveg" });
+  await chat(t, "a vegetarian dinner");
+  assert.equal((await api("profile", undefined, t)).diet, "nonveg");
+  assert.equal((await tool(t, "view_cart")).cart_diet, "veg");
+  await assert.rejects(add(t, "D0002"), /diet/);
+  await chat(t, "clear cart");
+  await add(t, "D0002");
+  const j = await fresh({ ...profile, diet: "jain" });
+  await chat(j, "I'm vegetarian");
+  assert.equal((await api("profile", undefined, j)).diet, "jain");
+});
+test("no more than is a hard limit even after approval", async () => {
+  const t = await fresh({ ...profile, diet: "nonveg", budget: 1500 });
+  await chat(t, "spicy dinner, spend no more than ₹150");
+  const c = await tool(t, "view_cart");
+  assert.equal(c.max_total, 150);
+  assert(c.total > 0 && c.total <= 150);
+  await chat(t, "yes");
+  const final = await tool(t, "view_cart");
+  assert(final.latest_order.total <= 150);
+  assert.equal(final.max_total, undefined);
+});
+test("lowering a cap revokes previews across sessions, permits reductions and clear", async () => {
+  const creds = { email: "limits@example.org", password: "testing123" };
+  const t = (await api("signup", { ...creds, profile })).token;
+  const other = (await api("login", creds)).token;
+  await add(t, "D0001", 3);
+  const old = await preview(other);
+  await chat(t, "my limit is ₹100");
+  await assert.rejects(place(other, old));
+  await assert.rejects(preview(other), /limit/);
+  await chat(t, "preview");
+  await chat(t, "yes");
+  assert.equal((await tool(t, "view_cart")).latest_order, null);
+  await chat(t, "make it two");
+  assert.equal((await tool(t, "view_cart")).total, 686);
+  await assert.rejects(preview(t));
+  await chat(t, "clear cart");
+  await add(other);
+});
+test("a cap sent by an MCP client is enforced on subsequent edits", async () => {
+  const t = await fresh(profile);
+  await tool(t, "add_to_cart", { dish_id: "D0001", max_total: 400 });
+  await assert.rejects(add(t), /limit/);
+  assert.equal((await tool(t, "view_cart")).total, 343);
+});
+test("price language handles inclusive, exclusive and time expressions", async () => {
+  const { priceLimit } = await import("./restrictions.js");
+  for (const [text, amount] of [
+    ["at most 200", 200],
+    ["under ₹1,000", 999],
+    ["my budget is Rs. 250", 250],
+    ["no more than 30 minutes", undefined],
+    ["within 25 mins under ₹200", 199],
+    ["don't exceed 300", 300],
+    ["₹250 or less", 250],
+    ["₹300 se kam", 299],
+    ["limit is ₹100", 100],
+  ])
+    assert.equal(priceLimit(text), amount, text);
+});
+test("explicit chicken removal keeps the egg biryani", async () => {
+  const t = await fresh({ ...profile, city: "Mumbai", diet: "nonveg" });
+  await chat(t, "2 chicken biryani and 1 egg biryani");
+  await chat(t, "remove chicken biryani");
+  const c = await tool(t, "view_cart");
+  assert.equal(c.items.length, 1);
+  assert.match(c.items[0].name, /egg biryani/i);
+  assert.equal(c.items[0].quantity, 1);
+  await chat(t, "remove chicken biryani");
+  assert.deepEqual((await tool(t, "view_cart")).items, c.items);
+});
+test("ambiguous edit asks one question then uses the answer", async () => {
+  const t = await fresh({ ...profile, city: "Mumbai", diet: "nonveg" });
+  await chat(t, "2 chicken biryani and 1 egg biryani");
+  await chat(t, "make chicken biryani three");
+  const before = await tool(t, "view_cart");
+  assert.equal(before.items.find((i) => /chicken/i.test(i.name)).quantity, 3);
+  const events = await chat(t, "remove biryani");
+  assert(events.some((e) => e.action === "clarify"));
+  assert.deepEqual((await tool(t, "view_cart")).items, before.items);
+  await chat(t, "the egg one");
+  const c = await tool(t, "view_cart");
+  assert.equal(c.items.length, 1);
+  assert.match(c.items[0].name, /chicken/i);
+});
+test("a complete Jain food request with an exclusion goes directly to preview", async () => {
+  const t = await fresh({ ...profile, city: "Delhi", diet: "nonveg" });
+  const reply = await chat(t, "Jain food, gluten free");
+  assert(reply.some((e) => e.action === "preview"));
+  const c = await tool(t, "view_cart");
+  assert(
+    c.items.length &&
+      c.items.every((i) => i.jain_friendly && !i.allergens.includes("gluten")),
+  );
+});
+test("an upper price bound does not become a serving count", async () => {
+  const t = await fresh(profile);
+  await chat(t, "get me something spicy up to 250");
+  const c = await tool(t, "view_cart");
+  assert(c.total <= 250 && c.items[0]?.quantity === 1);
+});
+test("shell fish and tree nuts do not accidentally exclude unrelated groups", async () => {
+  const { exclusions } = await import("./restrictions.js");
+  assert.deepEqual(exclusions("no tree nuts"), ["tree_nut"]);
+  assert.deepEqual(exclusions("shell fish gives me hives"), ["shellfish"]);
+  assert.deepEqual(exclusions("switch to dosa"), []);
+});

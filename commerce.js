@@ -1,3 +1,4 @@
+import { stricterDiet } from "./restrictions.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
@@ -10,6 +11,15 @@ CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,passwo
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user INTEGER REFERENCES users(id),expires INTEGER);
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user INTEGER REFERENCES users(id),snapshot TEXT,created INTEGER,cancelled INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS history ON orders(user,created);`);
+// Existing local databases predate cart-level constraints.
+if (
+  !db
+    .prepare("PRAGMA table_info(users)")
+    .all()
+    .some((c) => c.name === "limits")
+) {
+  db.exec("ALTER TABLE users ADD COLUMN limits TEXT NOT NULL DEFAULT '{}'");
+}
 export const run = (sql, ...args) => db.prepare(sql).run(...args);
 export const one = (sql, ...args) => db.prepare(sql).get(...args);
 export const secret = () => randomBytes(32).toString("hex");
@@ -106,29 +116,54 @@ export function safe(d, p) {
     );
   });
 }
-// Persist new safety exclusions before an asynchronous agent turn. Only a
-// deliberate profile edit can loosen them. Remove incompatible lines atomically.
-export function restrict(user, tags) {
-  const p = prefs(user);
+function cartLimits(user) {
+  return JSON.parse(one("SELECT limits FROM users WHERE id=?", user).limits);
+}
+// Apply new restrictions and revoke stale approvals before any asynchronous planning.
+export function restrict(
+  user,
+  tags,
+  { diet, max_total, personal = false } = {},
+) {
+  const p = prefs(user),
+    limits = cartLimits(user);
+  const before = JSON.stringify([p, limits]);
+  if (diet) {
+    if (personal) p.diet = stricterDiet(p.diet, diet);
+    else limits.diet = stricterDiet(limits.diet, diet);
+  }
+  if (max_total !== undefined)
+    limits.max_total = Math.min(max_total, limits.max_total ?? Infinity);
   const extra = tags.filter((a) => !p.allergens.includes(a));
-  if (!extra.length) return { profile: p, removed: 0 };
   p.allergens.push(...extra);
   if (p.allergens.length > 30)
     p.allergens = [...p.allergens.slice(0, 29), "unidentified"];
-  const cart = JSON.parse(one("SELECT cart FROM users WHERE id=?", user).cart);
+  const changed = before !== JSON.stringify([p, limits]);
+  if (!changed) return { profile: p, removed: 0, changed };
+  const lines = JSON.parse(one("SELECT cart FROM users WHERE id=?", user).cart);
   let removed = 0;
-  for (const id of Object.keys(cart))
-    if (!safe(byId.get(id), p)) {
-      delete cart[id];
+  for (const id of Object.keys(lines)) {
+    if (
+      !safe(byId.get(id), { ...p, diet: stricterDiet(p.diet, limits.diet) })
+    ) {
+      delete lines[id];
       removed++;
     }
+  }
   run(
-    "UPDATE users SET profile=?,cart=?,confirmation=NULL WHERE id=?",
+    "UPDATE users SET profile=?,limits=?,cart=?,confirmation=NULL WHERE id=?",
     JSON.stringify(p),
-    JSON.stringify(cart),
+    JSON.stringify(limits),
+    JSON.stringify(lines),
     user,
   );
-  return { profile: p, removed };
+  return { profile: p, removed, changed };
+}
+export function clearEmptyLimits(user) {
+  run(
+    "UPDATE users SET limits='{}',confirmation=NULL WHERE id=? AND cart='{}'",
+    user,
+  );
 }
 const rid = z.string().regex(/^R\d{3}$/),
   did = z.string().regex(/^D\d{4}$/);
@@ -162,6 +197,8 @@ const cart = z.object({
   items: z.array(dish.extend({ quantity })),
   total: number,
   budget: number,
+  max_total: number.optional(),
+  cart_diet: diet.optional(),
   eta_minutes: number,
   restaurant: z.string().nullable(),
 });
@@ -279,7 +316,8 @@ const descriptions = {
   confirmation_id: "Latest unexpired preview ID approved by customer",
   allow_budget_review:
     "Allow a draft above the default budget, requiring an extra confirmation",
-  max_total: "Hard total limit for this cart edit in INR",
+  max_total:
+    "Hard INR ceiling for this cart through checkout. Clear cart to reset.",
   additional_items: "Extra lines at the same restaurant, added atomically",
 };
 for (const [, shape] of Object.values(tools))
@@ -305,6 +343,10 @@ function status(user, id) {
 }
 function execute(user, name, a) {
   const p = prefs(user);
+  const limits = cartLimits(user);
+  p.diet = stricterDiet(p.diet, limits.diet);
+  if (name === "add_to_cart" && a.max_total !== undefined)
+    limits.max_total = Math.min(limits.max_total ?? Infinity, a.max_total);
   const info = ({ description, lat, lng, ...r }) => ({
     ...r,
     travel_minutes: travel({ lat, lng }, p),
@@ -320,7 +362,8 @@ function execute(user, name, a) {
             allergens: a.exclude_allergens || [],
           }) &&
           (!a.veg || d.veg_type === "veg") &&
-          d.price <= (a.max_price ?? p.budget) &&
+          d.price <=
+            Math.min(a.max_price ?? p.budget, limits.max_total ?? Infinity) &&
           d.spice_level >= (a.min_spice ?? 0) &&
           d.spice_level <= (a.max_spice ?? 5) &&
           [
@@ -437,9 +480,25 @@ function execute(user, name, a) {
         (a.mode === "set" && a.quantity === 0 && !a.additional_items?.length),
       "Above default budget. Set allow_budget_review to request extra approval.",
     );
-    check(total <= (a.max_total ?? Infinity), "Above requested spending limit");
+  }
+  // Allow reductions even when a newly tightened limit blocks checkout.
+  const reducing =
+    name === "add_to_cart" &&
+    a.mode === "set" &&
+    !a.replace_dish_id &&
+    !a.additional_items?.length &&
+    a.quantity < (JSON.parse(row.cart)[a.dish_id] ?? 0);
+  if (name !== "view_cart" && !reducing) {
+    check(
+      total <= (limits.max_total ?? Infinity),
+      "Your cart exceeds the ₹" +
+        limits.max_total +
+        " limit. Remove items or clear the cart before checkout.",
+    );
   }
   const snapshot = {
+    max_total: limits.max_total,
+    cart_diet: limits.diet,
     items,
     total,
     budget: p.budget,
@@ -449,8 +508,9 @@ function execute(user, name, a) {
   if (name === "view_cart") return { ...snapshot, latest_order: status(user) };
   if (name === "add_to_cart") {
     run(
-      "UPDATE users SET cart=?,confirmation=NULL WHERE id=?",
+      "UPDATE users SET cart=?,limits=?,confirmation=NULL WHERE id=?",
       JSON.stringify(lines),
+      JSON.stringify(items.length ? limits : {}),
       user,
     );
     return snapshot;
@@ -500,7 +560,10 @@ function execute(user, name, a) {
     JSON.stringify(snapshot),
     Date.now(),
   );
-  run("UPDATE users SET cart='{}',confirmation=NULL WHERE id=?", user);
+  run(
+    "UPDATE users SET cart='{}',limits='{}',confirmation=NULL WHERE id=?",
+    user,
+  );
   return { order: status(user, id) };
 }
 export function invoke(user, name, args) {

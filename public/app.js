@@ -55,7 +55,7 @@ function render(c) {
   const box = $("cart");
   box.replaceChildren();
   $("count").textContent = c.items.reduce((s, i) => s + i.quantity, 0);
-  $("clear").hidden = !c.items.length;
+  $("clear").hidden = !c.items.length && c.max_total == null && !c.cart_diet;
   if (!c.items.length) {
     box.innerHTML =
       '<div class="empty"><svg width="84" height="80" viewBox="0 0 84 80"><circle cx="42" cy="40" r="39" fill="#fff2e7"/><g fill="#ffdfbd" stroke="#b75b29" stroke-width="2.2" stroke-linejoin="round"><path d="M24 28h36l4 35H20z"/><path d="M33 33V24a9 9 0 0 1 18 0v9M34 45q8 11 16 0" fill="none"/></g></svg><b>Your cart is empty</b><p>Ask Genie for a recommendation<br>to get started.</p></div>';
@@ -67,12 +67,20 @@ function render(c) {
       );
     box.append(el("p", "Total ₹" + c.total + " · " + c.eta_minutes + " min"));
     const btn = el("button", "Review order", "primary");
+    if (c.max_total != null && c.total > c.max_total) {
+      btn.disabled = true;
+      btn.textContent = "Over limit — remove items";
+    }
     btn.onclick = () => submit("Preview");
     box.append(btn);
   }
   $("budget").replaceChildren(
-    el("span", "Order budget"),
-    el("b", "₹" + c.budget),
+    el(
+      "span",
+      (c.cart_diet ? c.cart_diet + " · " : "") +
+        (c.max_total != null ? "Cart limit" : "Default budget"),
+    ),
+    el("b", "₹" + (c.max_total ?? c.budget)),
   );
   const o = c.latest_order;
   $("track").replaceChildren();

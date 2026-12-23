@@ -1,4 +1,4 @@
-import { exclusions } from "./restrictions.js";
+import { exclusions, priceLimit, dietRequest } from "./restrictions.js";
 import { safe } from "./commerce.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -13,37 +13,59 @@ const words = {
   three: 3,
   four: 4,
   five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
   ten: 10,
   do: 2,
   ek: 1,
 };
 function constraints(text) {
-  const cap = text.match(
-    /(under|below|within|budget|up to|less than|maximum|max)\s*(?:rs\.?|₹)?\s*(\d+)(?!\d|\s*min)/,
-  );
   const eta = text.match(/(\d+)\s*(?:min|minute)/);
   const out = {};
-  if (cap)
-    out.max_price =
-      +cap[2] - Number(["under", "below", "less than"].includes(cap[1]));
+  const cap = priceLimit(text);
+  if (cap !== undefined) out.max_price = cap;
   if (eta) out.max_eta_minutes = +eta[1];
   if (/less spicy|mild|not spicy|kam teekha/.test(text)) out.max_spice = 2;
   else if (/spicy|teekha|tikka hot|teekhi/.test(text)) out.min_spice = 4;
-  if (/jain/.test(text)) out.diet = "jain";
-  else if (/\bveg(etarian)?\b/.test(text.replace(/non[ -]?veg/g, "")))
-    out.diet = "veg";
+  const diet = dietRequest(text);
+  if (diet) out.diet = diet;
   out.exclude_allergens = exclusions(text);
-  const suffix = text.match(
-    /(\d+)\s*(?:rs|rupees|inr)?\s*(?:max(?:imum)?|or less|tops|tak|budget)\b/,
-  );
-  if (suffix) out.max_price = Math.min(out.max_price ?? Infinity, +suffix[1]);
   return out;
 }
 function quantity(t) {
-  const m = t.match(
-    /(?:^|\bfor |\bmake (?:it |that )?|\b(?:order|add|get me|want|to) )(\d+|one|two|three|four|five|ten|ek|do)\b(?!\s*(?:min|max|rs|rupees|budget|tak))/,
+  // Never use a price, time or ceiling as a serving count.
+  t = t.replace(
+    /\b(?:up to|limit(?: is)?|budget(?: is)?|at most|no more than|under|below|within|less than|maximum|max)\s*(?:rs\.?|₹|inr)?\s*\d+/g,
+    "",
   );
+  const m =
+    t.match(
+      /^(?:make|set|change|update|increase|reduce)\b.*?\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do)\b(?!\s*(?:min|max|rs|rupees|budget|tak))/,
+    ) ||
+    t.match(
+      /(?:^|\bfor |\bmake (?:it |that )?|\b(?:order|add|get me|want|to) )(\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do)\b(?!\s*(?:min|max|rs|rupees|budget|tak))/,
+    );
   return m ? words[m[1]] || Number(m[1]) : 1;
+}
+// Require all identifying words to match the same line. A shared name
+// (e.g. "biryani") is insufficient when several candidates remain.
+function editTarget(text, items) {
+  const target = text.split(/\b(?:for|with|instead of)\b/)[0];
+  const tokens = target.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const ignore = new Set(
+    "please can you would could i like want remove delete drop take out from my cart order the a an this that it dish item one two three four five six seven eight nine ten portions serving servings quantity to of change set make update reduce increase double replace swap less more spicy instead and ek do".split(
+      " ",
+    ),
+  );
+  const terms = tokens.filter((w) => !ignore.has(w) && !/^\d+$/.test(w));
+  if (!terms.length) return items.length === 1 ? items[0] : undefined;
+  const matches = items.filter((item) => {
+    const words = item.name.toLowerCase().match(/[a-z0-9]+/g);
+    return terms.every((w) => words.includes(w) || item.id.toLowerCase() === w);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 function describe(c) {
   return (
@@ -99,6 +121,20 @@ async function turn(message, p, state, call, send, plan) {
     .replace(/(\d),(?=\d{3}\b)/g, "$1")
     .trim();
   const cart = await call("view_cart");
+  if (!cart.items.length) state.filters = {};
+  if (state.filters) delete state.filters.max_price;
+  const followup = state.edit;
+  delete state.edit;
+  if (
+    followup &&
+    JSON.stringify(cart.items) === followup.snapshot &&
+    editTarget(t, cart.items) &&
+    !/^(remove|swap|replace|make|clear|preview|yes|no|track|add|order)\b/.test(
+      t,
+    )
+  ) {
+    t = followup.action + " " + t + (followup.suffix || "");
+  }
   function ask(question) {
     send({ action: "clarify" });
     return question;
@@ -167,6 +203,25 @@ async function turn(message, p, state, call, send, plan) {
     return "Cart cleared.";
   }
   if (
+    /^(?:i am|i'm|my diet is|i follow|i only eat) (?:a |an |strict |pure |now )*(veg|vegetarian|jain|eggetarian)$/.test(
+      t,
+    )
+  ) {
+    return ask("What would you like to eat within that diet?");
+  }
+  if (
+    exclusions(t).length &&
+    !/\b(order|get|find|want|recommend|something|food|meal|lunch|dinner|breakfast|dessert|spicy|chinese|add|swap|remove|instead|seafood|healthy|indian)\b/.test(
+      t,
+    ) &&
+    !dishNames.some((n) => t.includes(n)) &&
+    !/\b(dosa|paneer|biryani|rice|noodles|salad|idli|thali|chaat|paratha)\b/.test(
+      t,
+    )
+  ) {
+    return ask("What would you like to order with those exclusions?");
+  }
+  if (
     /\b(prawn|crab|shrimp)\b/.test(t) &&
     p.allergens.some((a) => /shellfish|seafood/i.test(a))
   )
@@ -184,44 +239,62 @@ async function turn(message, p, state, call, send, plan) {
     return refuse(
       "I couldn’t find that dish in this catalogue. Try a different dish.",
     );
+  t = t
+    .replace(/^(?:(?:can|could|would) you |please )+/, "")
+    .replace(/^(delete|drop) /, "remove ");
   const change =
-    /^(make (?:it|that)|change quantity|double it|set quantity)/.test(t) &&
-    !/(less|more) spicy/.test(t);
-  const swap = /\b(swap|replace|instead|less spicy|more spicy)\b/.test(t);
-  const remove = /^remove/.test(t);
-  const old =
-    cart.items.length === 1
-      ? cart.items[0]
-      : cart.items.find((i) =>
-          i.name
-            .toLowerCase()
-            .split(" ")
-            .some((s) => s.length > 3 && t.includes(s)),
-        );
+    /^(make (?!me |a |an |some )|change |set |update |increase |reduce |double )/.test(
+      t,
+    ) && !/(less|more) spicy/.test(t);
+  const swap =
+    /^(?:swap|replace)\b/.test(t) ||
+    (/\b(instead|less spicy|more spicy)\b/.test(t) && cart.items.length > 0);
+  const remove = /^remove\b/.test(t);
+  const old = editTarget(
+    t.replace(
+      /\b(?:under|below|within|budget|limit|at most|no more than|up to)\b.*$/,
+      "",
+    ),
+    cart.items,
+  );
   const qty = quantity(t);
   if (change || remove || swap) {
-    if (!old)
+    if (!old) {
+      if (cart.items.length) {
+        const suffix = swap
+          ? t.match(/\s+(?:for|with)\s+.+$/)?.[0]
+          : change
+            ? " to " + qty
+            : "";
+        if (!swap || suffix)
+          state.edit = {
+            action: remove ? "remove" : swap ? "swap" : "make",
+            suffix,
+            snapshot: JSON.stringify(cart.items),
+          };
+      }
       return ask(
         "Which dish would you like to " +
           (swap ? "swap" : remove ? "remove" : "change") +
+          (cart.items.length
+            ? " — " + cart.items.map((i) => i.name).join(" or ")
+            : "") +
           "?",
       );
+    }
     if (!swap) {
       if (
         change &&
-        !/\b(\d+|one|two|three|four|five|ten|double|ek|do)\b/.test(t)
+        !/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|double|ek|do)\b/.test(
+          t,
+        )
       )
         return ask("How many portions would you like?");
-      const cap = constraints(t).max_price;
-      if (cap !== undefined)
-        state.filters = {
-          ...state.filters,
-          max_price: Math.min(cap, state.filters?.max_price ?? Infinity),
-        };
-      const n = remove ? 0 : t === "double it" ? old.quantity * 2 : qty;
+      const n = remove ? 0 : t.startsWith("double ") ? old.quantity * 2 : qty;
       if (
+        n >= old.quantity &&
         n * old.price + cart.total - old.price * old.quantity >
-        (state.filters?.max_price ?? Infinity)
+          (cart.max_total ?? Infinity)
       )
         return refuse("That quantity exceeds your requested budget.");
       const updated = await call("add_to_cart", {
@@ -230,6 +303,10 @@ async function turn(message, p, state, call, send, plan) {
         allow_budget_review: true,
         quantity: n,
       });
+      if (updated.total > (updated.max_total ?? Infinity))
+        return refuse(
+          "Updated the cart. The total is still above your limit, so checkout is blocked.",
+        );
       return updated.items.length ? preview() : "Your cart is empty.";
     }
     t = t
@@ -258,7 +335,30 @@ async function turn(message, p, state, call, send, plan) {
   ];
   if (plan?.max_total > 0)
     filters.max_price = Math.min(filters.max_price ?? Infinity, plan.max_total);
-  const hard = filters.max_price;
+  const hard = cart.max_total ?? filters.max_price;
+  if (hard !== undefined) filters.max_price = hard;
+  if (hard === 0)
+    return refuse("No dish fits a ₹0 limit. Clear the cart to reset it.");
+  if (!swap && cart.total > (hard ?? Infinity))
+    return refuse(
+      "Checkout is blocked by your ₹" +
+        hard +
+        " limit. Remove items or clear the cart.",
+    );
+  if (
+    cart.items.length &&
+    !swap &&
+    priceLimit(t) !== undefined &&
+    !/\b(?:order|add|get|find|want|recommend|dinner|lunch|breakfast)\b/.test(
+      t,
+    ) &&
+    !dishNames.some((n) => t.includes(n)) &&
+    !/\b(dosa|paneer|biryani|rice|noodles|salad|idli|thali|chaat|paratha)\b/.test(
+      t,
+    )
+  ) {
+    return preview();
+  }
   const options = {
     allow_budget_review: true,
     ...(hard ? { max_total: hard } : {}),
@@ -382,6 +482,13 @@ async function turn(message, p, state, call, send, plan) {
       /\b(chicken biryani|biryani|paneer|chicken|prawn|dosa|idli|noodles|rice|salad|thali|chaat|paratha|khichdi|brownie|vada|bhel|sambar|mutton|roll|jamun)\b/,
     )?.[0] ||
     plan?.items[0]?.query;
+  if (
+    swap &&
+    !query &&
+    !search.cuisine &&
+    !/(less spicy|more spicy|mild|teekha|spicy)/.test(t)
+  )
+    return ask("What should I replace " + old.name + " with?");
   if (query && !usual && !(swap && /less spicy|more spicy/.test(t)))
     search.query = query;
   if (
@@ -389,7 +496,7 @@ async function turn(message, p, state, call, send, plan) {
     !named &&
     !query &&
     !search.cuisine &&
-    !hard &&
+    priceLimit(t) === undefined &&
     !swap &&
     !/spicy|mild|teekh|jain|vegetarian|\bveg\b|lunch|dinner|breakfast|recommend|surprise|under|budget/.test(
       t,
@@ -415,7 +522,7 @@ async function turn(message, p, state, call, send, plan) {
     max_price: Math.max(1, search.max_price),
   });
   if (
-    !hard &&
+    priceLimit(t) === undefined &&
     !results.restaurants.some(
       (r) =>
         (!named || r.id === named.id) &&

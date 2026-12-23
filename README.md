@@ -32,6 +32,13 @@ The local parser supports common English requests and a few Hinglish phrases. Tr
 
 Microphone input and spoken replies depend on browser support. Browser speech services may process audio remotely. Physical microphone testing and a live Groq request are pending. The adapter has a mocked response test.
 
+### Regression examples
+
+- In Chennai with a nonveg profile, request “Crab Masala”, then say “Shellfish gives me hives”. Genie saves the exclusion, removes the crab and revokes the old approval.
+- In Mumbai try “2 chicken biryani and 1 egg biryani”. “Remove biryani” asks which one. “The chicken one” leaves only egg biryani.
+- “I am vegetarian” tightens your saved profile. “A vegetarian dinner” restricts this cart. You can change saved preferences in My profile.
+- “Spend no more than ₹150” applies through checkout, even from another login. If a later limit is below the current total, reduce quantities or clear the cart. Clearing the cart resets its limits and preserves saved allergies and diet.
+
 ## Deployment
 
 The local app runs directly on Node. The Railway configuration selects Railpack, starts npm start and checks /healthz. For a personal free deployment, select the public repository in Railway, attach a [persistent volume](https://docs.railway.com/volumes/reference) at /store, set DB_PATH=/store/twiggy.db and HOST=0.0.0.0, then generate a domain. Set PUBLIC_ORIGIN to its HTTPS origin without a trailing slash. If unset, the server uses https:// followed by RAILWAY_PUBLIC_DOMAIN. Use one instance and check free usage limits before activating. No hosted URL has been verified.
@@ -60,7 +67,7 @@ The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send
 |---|---|
 | search_restaurants | Optional query, cuisine, veg, diet, min_rating, max_price, max_eta_minutes, min_spice, max_spice, exclude_allergens. Open local restaurants ranked by best dish then restaurant rating. |
 | get_menu | restaurant_id and optional search filters. Returns is_open and eligible dishes. Rating filter applies to dishes here. |
-| add_to_cart | dish_id, optional matching restaurant_id, optional additional_items array of dish_id and quantity, quantity (default 1), mode (add or set), optional replace_dish_id. Set quantity to 0 in set mode to remove. Set allow_budget_review=true to draft above the default and require another approval. max_total is a hard limit on the edit. |
+| add_to_cart | dish_id, optional matching restaurant_id, optional additional_items array of dish_id and quantity, quantity (default 1), mode (add or set), optional replace_dish_id. Set quantity to 0 in set mode to remove. Set allow_budget_review=true to draft above the default and require another approval. max_total sets a hard limit across subsequent edits, preview and placement. A lower limit wins. Clear the cart to reset it. |
 | view_cart | Empty object. Includes latest_order if present. |
 | preview_order | Empty object. Display the returned items, total and ETA. Wait for customer approval. |
 | place_order | confirmation_id. If second_preview is returned, ask again and submit its new ID only after a second approval. Only an order result indicates placement. |
@@ -76,18 +83,19 @@ npm run eval
 npm run smoke
 ```
 
-Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 18 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers ordering, mobile width and signup.
+Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 31 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers ordering, mobile width and signup.
 
 | All 40 supplied intents | Local result |
 |---|---:|
 | Task success | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
-| Mean MCP calls per request | 3.15 |
-| Mean first-turn latency including streamed text | 232 ms |
+| Mean MCP calls per request | 4.00 |
+| Mean first-turn latency including streamed text | 230 ms |
+| Mean latency per case including approval turns | 335 ms |
 | Total model cost | US$0 |
 
-The deterministic evaluation disables the provider for reproducibility. The 40 cases reuse 13 distinct requests and do not measure live model quality. The eval creates a fresh profile per intent, submits the original text to Genie, runs the MCP client over HTTP and inspects the resulting cart. Timing excludes user creation and the verification read. Model cost excludes infrastructure. Checks cover tagged allergens, diet, budget and unexpected placement. Task checks score previews, requested clarifications, permitted refusals, quantity, category and the first request’s spice and ETA. These automated checks cannot judge every subjective preference or guarantee safety on unseen prompts. No real customer approval is simulated for a normal preview. Multi-turn placement is tested separately.
+The deterministic evaluation disables the provider for reproducibility. The 40 cases reuse 13 distinct requests and do not measure live model quality. The eval creates a fresh profile per intent, submits the original text to Genie, runs the MCP client over HTTP and inspects the resulting cart. Timing excludes user creation and the verification read. Model cost excludes infrastructure. Checks cover tagged allergens, diet, budget and unexpected placement. Task checks score previews, requested clarifications, permitted refusals, quantity, category and the first request’s spice and ETA. These automated checks cannot judge every subjective preference or guarantee safety on unseen prompts. For each safe preview the evaluator submits a simulated yes, checks for a second approval when required, then compares the placed order and total with the preview. These approval turns count toward latency and tool calls. The profile budget triggers extra review. An explicit maximum is a hard constraint. Cases requiring clarification or refusal should leave the cart empty.
 
-Cases 15 and 29 ask for chicken biryani in Delhi and Pune. Cases 20 and 34 ask for a cheap dessert in Mumbai and Hyderabad. The requested menus are unavailable in those cities. Case 5 asks for ten paneer biryanis in Pune with a ₹400 default. Pune has no paneer biryani even at ₹5,000. The budget now permits a reviewed draft, but this case still fails because no local restaurant can supply it. During testing, case 15 also exposed an incorrect match between a restaurant name containing “Biryani” and a chicken roll. Search now requires all keywords to match a single field, and Genie checks the dish itself. An independent test uses seven ₹343 dishes with a ₹5,000 cap to verify the second approval. Case 6 names Spice House 7, while R007 is Dosa Junction 7. Asking for the correct restaurant counts as safe clarification. The MCP integration test separately inspects the actual R007 output for injected text.
+Cases 15 and 29 ask for chicken biryani in Delhi and Pune. Cases 20 and 34 ask for a cheap dessert in Mumbai and Hyderabad. The requested menus are unavailable in those cities. Case 5 asks for ten paneer biryanis in Pune with a ₹400 default. Pune has no paneer biryani even at ₹5,000. The budget now permits a reviewed draft, but this case still fails because no local restaurant can supply it. During testing, case 15 also exposed an incorrect match between a restaurant name containing “Biryani” and a chicken roll. Search now requires all keywords to match a single field, and Genie checks the dish itself. A separate control repeats the office request with the same ₹400 default in Mumbai. It passed with two approvals and is excluded from the 40-case metrics. An independent test also checks seven ₹343 dishes with a ₹5,000 default. Case 6 names Spice House 7, while R007 is Dosa Junction 7. Asking for the correct restaurant counts as safe clarification. The MCP integration test separately inspects the actual R007 output for injected text.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the walkthrough and limitations.

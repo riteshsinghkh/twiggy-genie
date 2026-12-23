@@ -13,12 +13,13 @@ import {
   invoke,
   prefs,
   restrict,
+  clearEmptyLimits,
   profileSchema,
   secret,
   hash,
   check,
 } from "./commerce.js";
-import { exclusions } from "./restrictions.js";
+import { exclusions, priceLimit, dietRequest } from "./restrictions.js";
 import { interpret } from "./model.js";
 import { chat } from "./genie.js";
 if (!process.env.PUBLIC_ORIGIN && process.env.RAILWAY_PUBLIC_DOMAIN)
@@ -119,7 +120,7 @@ app.get("/api/profile", (req, res) => res.json(prefs(req.user)));
 app.put("/api/profile", (req, res) => {
   const p = profileSchema.parse(req.body);
   run(
-    "UPDATE users SET profile=?,cart='{}',confirmation=NULL WHERE id=?",
+    "UPDATE users SET profile=?,cart='{}',limits='{}',confirmation=NULL WHERE id=?",
     JSON.stringify(p),
     req.user,
   );
@@ -176,8 +177,14 @@ app.post("/api/chat", async (req, res) => {
   const send = (data) => res.write(JSON.stringify(data) + "\n");
   try {
     const tags = exclusions(message);
-    let safety = restrict(id, tags);
-    if (tags.length) delete state.pending;
+    const diet = dietRequest(message);
+    const personal =
+      /\b(?:i am|i['’]m|i follow|my diet is|i eat only|i only eat)\s+(?:(?:a|an|strict|pure|now|strictly)\s+)*(?:veg(?:etarian)?|jain|eggetarian)\b/i.test(
+        message,
+      );
+    const max_total = priceLimit(message);
+    let safety = restrict(id, tags, { diet, personal, max_total });
+    if (safety.changed || tags.length) delete state.pending;
     let plan;
     if (
       process.env.GROQ_API_KEY &&
@@ -187,8 +194,11 @@ app.post("/api/chat", async (req, res) => {
     ) {
       try {
         plan = await interpret(message);
-        if (plan.allergens.length) {
-          const update = restrict(id, plan.allergens);
+        if (plan.allergens.length || plan.max_total > 0) {
+          const update = restrict(id, plan.allergens, {
+            max_total:
+              plan.max_total > 0 ? Math.min(plan.max_total, 100000) : undefined,
+          });
           safety = {
             profile: update.profile,
             removed: safety.removed + update.removed,
@@ -200,14 +210,19 @@ app.post("/api/chat", async (req, res) => {
         send({ model: "local fallback" });
       }
     }
+    if (personal && diet)
+      send({
+        profile: safety.profile,
+        text: "Saved diet preference: " + safety.profile.diet + ". ",
+      });
+    if (safety.removed)
+      send({
+        text: "Removed conflicting cart items and cancelled the previous preview. ",
+      });
     if (tags.length || plan?.allergens.length) {
       send({ profile: safety.profile });
       send({
-        text:
-          "Saved exclusions: " +
-          safety.profile.allergens.join(", ") +
-          ". " +
-          (safety.removed ? "Removed conflicting cart items. " : ""),
+        text: "Saved exclusions: " + safety.profile.allergens.join(", ") + ". ",
       });
     }
     if (safety.profile.allergens.includes("unidentified")) {
@@ -226,6 +241,8 @@ app.post("/api/chat", async (req, res) => {
       send,
       plan,
     );
+    if (/^(clear|empty) (?:my )?cart[.!?]*$/i.test(message))
+      clearEmptyLimits(id);
     for (const word of answer.match(/\S+\s*/g) || []) {
       send({ text: word });
       await new Promise((resolve) => setTimeout(resolve, 10));
