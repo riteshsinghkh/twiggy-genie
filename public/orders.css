@@ -1,0 +1,147 @@
+#track:first-child:not(:empty) {
+  margin: 0 0 18px;
+}
+#ordersDialog {
+  width: min(540px, 94%);
+  max-height: 85dvh;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.orders-bar,
+.order-line,
+.order-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.orders-bar {
+  position: sticky;
+  top: 0;
+  padding: 14px 20px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.orders-bar h2 {
+  font-size: 20px;
+}
+.orders-notice:not(:empty) {
+  padding: 16px 20px 0;
+  line-height: 1.5;
+}
+.orders-list {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+.order-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+}
+.order-line {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  font-size: 14px;
+}
+.order-line h3,
+#track h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.order-line > :last-child {
+  flex-shrink: 0;
+}
+.order-line + .order-line {
+  margin-top: 8px;
+}
+.order-meta {
+  margin: 6px 0 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: #665e57;
+}
+.order-total {
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+  font-weight: 650;
+}
+.order-status {
+  border-radius: 20px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #993609;
+  background: var(--cream);
+}
+.order-status[data-status="DELIVERED"] {
+  background: #eaf6ed;
+  color: #16603b;
+}
+.order-status[data-status="CANCELLED"] {
+  background: #f1efec;
+  color: #544f4a;
+}
+.order-progress {
+  display: flex;
+  gap: 5px;
+  margin: 17px 0 10px;
+}
+.order-progress span {
+  flex: 1;
+  height: 5px;
+  background: var(--line);
+  border-radius: 5px;
+}
+.order-progress .done {
+  background: var(--orange);
+}
+#track:has([data-status="DELIVERED"]) .done {
+  background: #218652;
+}
+.order-details,
+.orders-retry {
+  color: #b1390f;
+}
+.order-details {
+  margin-right: -8px;
+}
+.order-controls:not(:empty) {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+}
+.order-cancel,
+.order-error {
+  color: #a62b16;
+}
+.order-cancel {
+  margin-left: -8px;
+}
+.order-confirm-cancel,
+.order-confirm-cancel:hover {
+  background: #a62b16;
+  color: white;
+}
+.order-keep,
+.orders-close {
+  background: #f7f4ef;
+}
+.order-error:not(:empty) {
+  margin-top: 8px;
+  font-size: 14px;
+}
+@media (max-width: 480px) {
+  .order-controls span {
+    flex-basis: 100%;
+  }
+  .orders-list {
+    padding: 10px;
+  }
+  .order-card {
+    padding: 12px;
+  }
+  .orders button {
+    min-height: 44px;
+  }
+}

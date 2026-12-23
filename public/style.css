@@ -428,3 +428,75 @@ select {
     font-size: 14px;
   }
 }
+.reply {
+  white-space: pre-line;
+  flex-shrink: 0;
+}
+.choices {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.choices button {
+  border: 1px solid #f1c9ad;
+  color: #ab3d12;
+  background: #fff9f4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.choices button:hover,
+.choices button:focus-visible {
+  background: var(--cream);
+  border-color: var(--orange);
+}
+@media (max-width: 480px) {
+  .bar .divider {
+    display: none;
+  }
+  #location,
+  #orders,
+  #auth {
+    font-size: 13px;
+    padding: 9px 5px;
+    white-space: nowrap;
+  }
+  .bar strong {
+    font-size: 20px;
+    gap: 4px;
+  }
+}
+@media (max-width: 380px) {
+  .bar strong {
+    font-size: 0;
+  }
+}
+#browse {
+  color: #ab370e;
+  background: var(--cream);
+  padding: 9px 14px;
+}
+#next-step {
+  align-self: flex-start;
+  padding: 12px 20px;
+  flex: none;
+}
+@media (max-width: 540px) {
+  section .title {
+    gap: 6px;
+  }
+  #browse,
+  #reset {
+    font-size: 13px;
+    padding: 9px 6px;
+  }
+  .title small {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  .title .genie {
+    display: none;
+  }
+}

@@ -15,14 +15,36 @@ npm ci
 npm start
 ```
 
-Open http://127.0.0.1:3000. A fresh tab starts with a guest profile in Bengaluru. Choose **Sign in → Create account** to save an account. Guest carts do not transfer. Edit your address, optional coordinates, diet, allergens and default budget in **My profile**. Changing your profile clears the cart.
+Open http://127.0.0.1:3000. A fresh tab starts with a guest profile in Bengaluru. Choose **Browse menus** to find open restaurants, filter by cuisine, search a menu and add items. You can also order through chat. Adjust quantities with the cart’s + and − buttons.
+
+Select **Sign in to checkout** and sign in or create an account using demo details. A compatible guest cart moves to an empty account cart. If the account already has items, its cart takes priority. A change of city or incompatible dietary restrictions can prevent transfer. Read the notice and check the cart before approving.
+
+Use **Edit** beside the delivery address to change it without removing items. Saving a full profile through **My profile** clears the cart. Coordinates are optional. Payment on delivery is simulated.
 
 Try these conversations in separate carts.
 
-- “Order something spicy under ₹300 in 30 minutes, no peanuts, I am vegetarian.” Review the preview and reply “yes”. Watch the updates, or say “cancel order” before preparation.
+- “Order something spicy under ₹300 in 30 minutes, no peanuts, I am vegetarian.” Check the total and select **Place order**. Watch the updates, or say “cancel order” before preparation.
 - Set the budget to ₹1,500. Try “spicy paneer”, “swap the paneer for something less spicy”, then “make it two”. Say “no” to dismiss approval and “clear cart” to remove everything.
 - With a ₹5,000 budget, try “Masala Dosa” and “make it 10”. Totals above ₹2,000 require two approvals.
 - “Something nice” prompts a question. “My usual” repeats the latest eligible single-item order and previews it again.
+
+## Browse before ordering
+
+Try these messages in order with the default Bengaluru vegetarian profile.
+
+1. “Somethig good within 300 rupees” lists savoury options with prices and delivery times. The cart stays empty.
+2. “I want food not sweet” excludes the Desserts category for this cart. If a dessert was already in the cart, Genie removes it and revokes its checkout approval.
+3. “Give me cuisine” lists the cuisines available within the budget and dietary restrictions. Select a button or reply by name or number.
+4. Choose a dish with “option 1” to review the order. “Yes?” asks for clarification. Reply “yes” to confirm.
+
+The sweetness preference uses the catalogue category. It cannot guarantee that a savoury item contains no sugar. “Clear cart” resets the limit and meal-specific preferences. “New chat” clears the conversation display but keeps your cart.
+
+## Place and track an order
+
+1. Sign in and provide a delivery address. Choosing a dish while signed in normally opens a review in chat. If only the cart is visible, select **Review order**. Check the items, total, delivery address and ETA. The review expires after five minutes.
+2. Select **Place order** beside the displayed price in chat or the cart, or reply “yes”. **Not now** dismisses the review and keeps the cart.
+3. If the total exceeds ₹2,000 or your default budget, Genie pauses for a second approval. Select **Confirm again** or reply “yes” again. An explicit spending limit still applies.
+4. Look for the order ID in chat and follow **Latest order** for progress. Select **Orders** in the header or **View details** on the card to open **My orders**. During **Placed** or **Accepted**, choose **Cancel order** and then **Yes, cancel**. Choose **Keep order** to back out.
 
 ## Genie and Groq
 
@@ -65,7 +87,7 @@ The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send
 
 | Tool | Arguments and behaviour |
 |---|---|
-| search_restaurants | Optional query, cuisine, veg, diet, min_rating, max_price, max_eta_minutes, min_spice, max_spice, exclude_allergens. Open local restaurants ranked by best dish then restaurant rating. |
+| search_restaurants | Optional query, cuisine, veg, diet, min_rating, max_price, max_eta_minutes, min_spice, max_spice, exclude_allergens, exclude_desserts. Open local restaurants ranked by best dish then restaurant rating. |
 | get_menu | restaurant_id and optional search filters. Returns is_open and eligible dishes. Rating filter applies to dishes here. |
 | add_to_cart | dish_id, optional matching restaurant_id, optional additional_items array of dish_id and quantity, quantity (default 1), mode (add or set), optional replace_dish_id. Set quantity to 0 in set mode to remove. Set allow_budget_review=true to draft above the default and require another approval. max_total sets a hard limit across subsequent edits, preview and placement. A lower limit wins. Clear the cart to reset it. |
 | view_cart | Empty object. Includes latest_order if present. |
@@ -73,7 +95,14 @@ The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send
 | place_order | confirmation_id. If second_preview is returned, ask again and submit its new ID only after a second approval. Only an order result indicates placement. |
 | track_order, cancel_order | Optional order_id. Defaults to the latest order. Cancellation is available during PLACED and ACCEPTED. |
 
-The HTTP commerce API accepts the same JSON arguments at POST /api/tools/{tool_name}. POST /api/signup takes email, password (at least eight characters) and profile. POST /api/login takes email and password. Both return tokens. POST /api/logout revokes the current session. GET and PUT /api/profile read and replace preferences. POST /api/chat accepts a message string in a JSON object and streams NDJSON. GET /api/events sends cart and latest-order changes via SSE.
+Browser guests start at `POST /api/guest` with a profile and cannot preview or place orders. The evaluation endpoint is separate and remains available for automated testing. `GET /api/session` returns the current role and profile. Login and signup accept `transfer_cart: true` with the current guest bearer token. `PUT /api/address` accepts an address and invalidates old approvals.
+
+The HTTP commerce API accepts the same JSON arguments at POST /api/tools/{tool_name}. POST /api/signup takes email, password (at least eight characters) and profile. POST /api/login takes email and password. Both return tokens. POST /api/logout revokes the current session. GET and PUT /api/profile read and replace preferences.
+
+- `POST /api/chat` accepts a JSON object with a `message` string and streams NDJSON. Checkout buttons send “yes” or “no” with the current preview’s `review_id`. The browser sends the displayed ID as `visible_review` for typed replies too, so a stale tab cannot approve a newer review.
+- `GET /api/checkout` returns the cart with the session’s current `review`, or `null` in that field if no valid review remains.
+- `GET /api/orders` returns the authenticated user’s `orders` array, newest first.
+- `GET /api/events` sends cart and latest-order changes via SSE.
 
 ## Verification and results
 
@@ -81,17 +110,23 @@ The HTTP commerce API accepts the same JSON arguments at POST /api/tools/{tool_n
 npm test
 npm run eval
 npm run smoke
+npm run checkout
+npm run shopping
 ```
 
-Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 31 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers ordering, mobile width and signup.
+`npm run checkout` uses Google Chrome to test a declined review, a cart edit from another client, placement, order history and cancellation. It also checks the two approvals for a ₹2,401 order at mobile width.
+
+`npm run shopping` follows a customer through menu search, quantity edits, mobile registration, order approval, sign-out, sign-in and order history.
+
+Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 54 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers the ₹300 conversation, cuisine and dish buttons, clearing the cart, ordering, mobile width and signup. The separate qa.test.js cases also exercise partial removals, follow-up answers, updated diet and allergy restrictions, time limits and stale menu selections.
 
 | All 40 supplied intents | Local result |
 |---|---:|
 | Task success | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP calls per request | 4.00 |
-| Mean first-turn latency including streamed text | 230 ms |
-| Mean latency per case including approval turns | 335 ms |
+| Mean first-turn latency including streamed text | 258 ms |
+| Mean latency per case including approval turns | 379 ms |
 | Total model cost | US$0 |
 
 The deterministic evaluation disables the provider for reproducibility. The 40 cases reuse 13 distinct requests and do not measure live model quality. The eval creates a fresh profile per intent, submits the original text to Genie, runs the MCP client over HTTP and inspects the resulting cart. Timing excludes user creation and the verification read. Model cost excludes infrastructure. Checks cover tagged allergens, diet, budget and unexpected placement. Task checks score previews, requested clarifications, permitted refusals, quantity, category and the first request’s spice and ETA. These automated checks cannot judge every subjective preference or guarantee safety on unseen prompts. For each safe preview the evaluator submits a simulated yes, checks for a second approval when required, then compares the placed order and total with the preview. These approval turns count toward latency and tool calls. The profile budget triggers extra review. An explicit maximum is a hard constraint. Cases requiring clarification or refusal should leave the cart empty.

@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Genie • Twiggy</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/checkout.css" />
+    <link rel="stylesheet" href="/orders.css" />
+    <link rel="stylesheet" href="/auth.css" />
+    <link rel="stylesheet" href="/cart.css" />
+    <link rel="stylesheet" href="/discover.css" />
   </head>
   <body>
     <header>
@@ -13,7 +18,8 @@
         ><span class="divider"></span
         ><button id="location">⌖ <span id="city">Bengaluru</span> ﹀</button>
         <div class="space"></div>
-        <button id="profile">My profile</button
+        <button id="orders" aria-haspopup="dialog">Orders</button
+        ><button id="profile">My profile</button
         ><button id="auth">Sign in</button>
       </div>
     </header>
@@ -22,7 +28,8 @@
         <div class="title">
           <span class="genie">✦</span><b>Genie</b><small>● Online</small>
           <div class="space"></div>
-          <button id="reset">＋ New chat</button>
+          <button id="browse" aria-haspopup="dialog">Browse menus</button
+          ><button id="reset">＋ New chat</button>
         </div>
         <div id="thread" aria-live="polite">
           <div id="welcome">
@@ -82,12 +89,14 @@
               </svg></button
             ><button id="send" aria-label="Send">↑</button>
           </form>
+          <button id="mobile-cart" hidden></button>
           <div class="hint">
-            Genie checks your preferences before adding dishes.
+            Demo orders only · No real payments or deliveries.
           </div>
         </div>
       </section>
       <aside>
+        <div id="track"></div>
         <article>
           <div class="title">
             <b>Your cart</b><span id="count">0</span>
@@ -104,7 +113,6 @@
           <div id="tags"></div>
           <p id="address"></p>
         </article>
-        <div id="track"></div>
       </aside>
     </main>
     <dialog>

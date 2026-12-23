@@ -1,0 +1,87 @@
+.auth-dialog {
+  width: min(440px, 94vw);
+  max-height: 90dvh;
+  padding: clamp(16px, 4vw, 26px);
+  overscroll-behavior: contain;
+}
+#settings [hidden] {
+  display: none;
+}
+#settings fieldset,
+#settings label {
+  min-width: 0;
+}
+#settings h2 {
+  margin: 0;
+  font-size: 23px;
+  letter-spacing: -0.6px;
+}
+#settings #close {
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  background: #f7f4ef;
+}
+#settings small,
+#auth-context {
+  font-size: 14px;
+  color: #625a53;
+  line-height: 1.45;
+}
+#auth-context {
+  margin: 6px 0;
+}
+#settings label {
+  font-weight: 550;
+}
+#settings input,
+#settings select {
+  font-size: 16px;
+  font-weight: 400;
+  min-height: 44px;
+  border-color: #d9d1c8;
+}
+#settings :focus-visible {
+  outline: 2px solid #b23609;
+  outline-offset: 2px;
+}
+#settings details {
+  line-height: 1.45;
+}
+#settings summary {
+  font-size: 14px;
+  padding: 8px 0;
+}
+#settings .row label {
+  margin: 6px 0;
+}
+#settings #error:not(:empty) {
+  margin-top: 10px;
+  background: #fff1ed;
+  border-radius: 10px;
+  color: #952c12;
+  padding: 10px;
+  line-height: 1.5;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#settings #save {
+  background: #cc400c;
+  min-height: 46px;
+}
+#settings #save:hover {
+  background: #ac3104;
+}
+#settings #switch,
+#settings .auth-back {
+  width: 100%;
+  min-height: 44px;
+}
+#settings #switch {
+  color: #ad350b;
+  margin-top: 6px;
+}
+#settings .auth-back {
+  color: #625a53;
+}

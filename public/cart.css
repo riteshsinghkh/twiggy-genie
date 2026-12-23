@@ -1,0 +1,126 @@
+#cart {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.cart-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cart-restaurant,
+.cart-total {
+  font-size: 16px;
+}
+.cart-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cart-item {
+  display: grid;
+  gap: 5px;
+  padding: 14px 0;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.cart-item + .cart-item {
+  border-top: 1px solid var(--line);
+}
+.cart-item b,
+.cart-total b {
+  white-space: nowrap;
+}
+.cart-unit,
+.cart-address,
+.cart-note {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #655c55;
+}
+.cart-stepper {
+  display: flex;
+  align-items: center;
+  background: #f5fbf6;
+  color: #18623e;
+  border: 1px solid #b8d7c6;
+  border-radius: 11px;
+}
+.cart-stepper button {
+  width: 36px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 19px;
+}
+.cart-stepper button:enabled:hover {
+  background: #deefe3;
+  color: #154e33;
+}
+.cart-quantity {
+  min-width: 24px;
+  text-align: center;
+  font-weight: 650;
+}
+.cart-delivery {
+  padding: 13px 0;
+  border-block: 1px dashed #ded7d0;
+  font-size: 14px;
+}
+.cart-address {
+  margin-top: 3px;
+}
+.cart-edit {
+  margin-right: -8px;
+  color: #ac3104;
+}
+.cart-total {
+  margin-top: 14px;
+}
+#cart > .checkout-warning {
+  margin-top: 12px;
+}
+#cart .primary {
+  min-height: 44px;
+  background: #cc400c;
+}
+#cart .primary:hover {
+  background: #ac3104;
+}
+#cart button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+#cart button:disabled {
+  cursor: not-allowed;
+}
+.cart-note {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .cart-stepper button,
+  .cart-edit {
+    width: 44px;
+    height: 44px;
+  }
+}
+#mobile-cart {
+  display: none;
+}
+@media (max-width: 850px) {
+  #mobile-cart:not([hidden]) {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    min-height: 44px;
+    color: white;
+    background: #18623e;
+  }
+  #mobile-cart:not([hidden]) + .hint {
+    display: none;
+  }
+}

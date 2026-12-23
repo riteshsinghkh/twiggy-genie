@@ -4,11 +4,13 @@
   "description": "Local food ordering with Genie and authenticated MCP tools",
   "main": "server.js",
   "scripts": {
-    "test": "node --test test.js",
+    "test": "node --test test.js qa.test.js checkout.test.js guest.test.js",
     "start": "node --env-file-if-exists=.env server.js",
     "eval": "node eval.js",
     "smoke": "node smoke.js",
-    "inspector": "node inspector.js"
+    "inspector": "node inspector.js",
+    "checkout": "node checkout.smoke.js",
+    "shopping": "node shopping.smoke.js"
   },
   "keywords": [],
   "author": "Ritesh (riteshsinghkh)",

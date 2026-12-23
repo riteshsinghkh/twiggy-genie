@@ -1,5 +1,12 @@
-import { exclusions, priceLimit, dietRequest } from "./restrictions.js";
-import { safe } from "./commerce.js";
+import { browse } from "./browse.js";
+import {
+  exclusions,
+  priceLimit,
+  dietRequest,
+  etaLimit,
+  dessertPreference,
+} from "./restrictions.js";
+import { safe, secret } from "./commerce.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import restaurants from "./data/restaurants.json" with { type: "json" };
@@ -22,17 +29,34 @@ const words = {
   ek: 1,
 };
 function constraints(text) {
-  const eta = text.match(/(\d+)\s*(?:min|minute)/);
+  const eta = etaLimit(text);
   const out = {};
   const cap = priceLimit(text);
   if (cap !== undefined) out.max_price = cap;
-  if (eta) out.max_eta_minutes = +eta[1];
+  if (eta) out.max_eta_minutes = eta;
   if (/less spicy|mild|not spicy|kam teekha/.test(text)) out.max_spice = 2;
   else if (/spicy|teekha|tikka hot|teekhi/.test(text)) out.min_spice = 4;
   const diet = dietRequest(text);
   if (diet) out.diet = diet;
   out.exclude_allergens = exclusions(text);
   return out;
+}
+function dishQuery(text) {
+  return (
+    dishNames.find((n) => text.includes(n)) ||
+    text.match(
+      /\b(chicken biryani|biryani|paneer|chicken|prawn|dosa|idli|noodles|rice|salad|thali|chaat|paratha|khichdi|brownie|vada|bhel|sambar|mutton|roll|jamun)\b/,
+    )?.[0]
+  );
+}
+function portions(text) {
+  const value = text
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:make it |just |only )/, "")
+    .replace(/(?: portions?| servings?| please)+$/, "");
+  if (/^\d+$/.test(value)) return Number(value);
+  if (Object.hasOwn(words, value)) return words[value];
 }
 function quantity(t) {
   // Never use a price, time or ceiling as a serving count.
@@ -113,6 +137,14 @@ export async function chat(message, p, state, token, url, send, plan) {
     await client.close();
   }
 }
+export function isApproval(message) {
+  return /^(ok|okay|sure|go ahead|yes|yes please|haan|ha|confirm|yes confirm|yes, please)$/i.test(
+    message
+      .trim()
+      .replace(/[.!?]+$/, "")
+      .trim(),
+  );
+}
 async function turn(message, p, state, call, send, plan) {
   let t = message
     .toLowerCase()
@@ -123,10 +155,28 @@ async function turn(message, p, state, call, send, plan) {
   const cart = await call("view_cart");
   if (!cart.items.length) state.filters = {};
   if (state.filters) delete state.filters.max_price;
+  // Choices expire on the next command. Only a current, unmodified cart can
+  // accept a response to a quantity or item clarification.
+  if (
+    /^(?:ok|okay|sure|go ahead|yes|haan|ha|confirm|no|stop|nah|nahi|preview|checkout|review|show (?:my )?cart|place order|clear|empty|track|status|cancel order)\b/.test(
+      t,
+    ) &&
+    !/^no (?!$)/.test(t)
+  )
+    delete state.browse;
   const followup = state.edit;
   delete state.edit;
   if (
+    followup?.quantityId &&
+    followup.snapshot === JSON.stringify(cart.items) &&
+    portions(t) !== undefined
+  ) {
+    t = followup.subtract
+      ? "remove " + portions(t) + " " + followup.quantityId.toLowerCase()
+      : "make " + followup.quantityId.toLowerCase() + " " + portions(t);
+  } else if (
     followup &&
+    !followup.quantityId &&
     JSON.stringify(cart.items) === followup.snapshot &&
     editTarget(t, cart.items) &&
     !/^(remove|swap|replace|make|clear|preview|yes|no|track|add|order)\b/.test(
@@ -143,9 +193,17 @@ async function turn(message, p, state, call, send, plan) {
     send({ action: "refuse" });
     return reason;
   }
-  function show(c) {
-    state.pending = c.confirmation_id;
-    send({ action: "preview", total: c.total });
+  function show(c, second = false) {
+    const { confirmation_id, ...details } = c;
+    state.pending = confirmation_id;
+    state.review = {
+      ...details,
+      second,
+      address: p.address,
+      city: p.city,
+      review_id: secret(),
+    };
+    send({ action: "preview", total: c.total, review: state.review });
     return (
       describe(c) +
       " · Deliver to " +
@@ -158,18 +216,32 @@ async function turn(message, p, state, call, send, plan) {
     );
   }
   async function preview() {
+    if (state.checkoutStep) {
+      const current = await call("view_cart");
+      send({ action: "checkout_required", step: state.checkoutStep });
+      return (
+        describe(current) +
+        (state.checkoutStep === "login"
+          ? ". Sign in or create an account to review your order."
+          : ". Add a delivery address to review your order.")
+      );
+    }
     return show(await call("preview_order"));
   }
-  if (
-    /^(ok|okay|sure|go ahead|yes|yes please|haan|ha|confirm|yes confirm|yes, please)$/.test(
-      t,
-    )
-  ) {
-    if (!state.pending) return ask("Would you like to review your cart first?");
+  if (isApproval(message)) {
+    if (!state.pending)
+      return cart.items.length
+        ? preview()
+        : ask("Your cart is empty. What would you like to order?");
+    if (/[?？]/.test(message))
+      return ask(
+        "I haven’t placed the order. Do you want to confirm the preview? Reply “yes” or “no”.",
+      );
     const id = state.pending;
     delete state.pending;
+    delete state.review;
     const result = await call("place_order", { confirmation_id: id });
-    if (result.second_preview) return show(result.second_preview);
+    if (result.second_preview) return show(result.second_preview, true);
     state.filters = {};
     send({ action: "placed" });
     return (
@@ -181,6 +253,7 @@ async function turn(message, p, state, call, send, plan) {
     );
   }
   delete state.pending;
+  delete state.review;
   if (/^(no|stop|nah|nahi)$/.test(t))
     return "Nothing ordered. Your cart is still here.";
   if (/^(track|status|where is)/.test(t))
@@ -202,6 +275,39 @@ async function turn(message, p, state, call, send, plan) {
     state.filters = {};
     return "Cart cleared.";
   }
+  if (
+    /^(?:please )?(?:no|avoid|without|skip) (?:any )?(?:non[ -]?veg(?:etarian)?|meat)(?: please)?$/.test(
+      t,
+    )
+  )
+    return ask("I’ll keep this cart vegetarian. Which cuisine would you like?");
+  const filters = {
+    ...(cart.items.length ? state.filters : {}),
+    ...constraints(t),
+  };
+  if (cart.max_total != null) filters.max_price = cart.max_total;
+  if (cart.exclude_desserts) filters.exclude_desserts = true;
+  else delete filters.exclude_desserts;
+  if (filters.max_price === 0)
+    return refuse("No dish fits a ₹0 limit. Clear the cart to reset it.");
+  if (
+    !/^(?:(?:can|could|would) you |please )*(?:make it (?!spicy|mild|less spicy|not spicy|vegetarian|veg|jain)|set |update |change |increase |reduce |double |remove |delete |drop |swap |replace |reorder|my usual)/.test(
+      t,
+    )
+  ) {
+    const answer = await browse({
+      t,
+      p,
+      state,
+      cart,
+      call,
+      send,
+      filters,
+      preview,
+    });
+    if (answer !== null) return answer;
+  }
+  delete state.browse;
   if (
     /^(?:i am|i'm|my diet is|i follow|i only eat) (?:a |an |strict |pure |now )*(veg|vegetarian|jain|eggetarian)$/.test(
       t,
@@ -259,16 +365,27 @@ async function turn(message, p, state, call, send, plan) {
   );
   const qty = quantity(t);
   if (change || remove || swap) {
+    const removal = t.match(
+      /^remove (?:the )?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do)\b/,
+    );
     if (!old) {
       if (cart.items.length) {
         const suffix = swap
           ? t.match(/\s+(?:for|with)\s+.+$/)?.[0]
           : change
-            ? " to " + qty
+            ? /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|double|ek|do)\b/.test(
+                t,
+              )
+              ? " to " + qty
+              : ""
             : "";
         if (!swap || suffix)
           state.edit = {
-            action: remove ? "remove" : swap ? "swap" : "make",
+            action: remove
+              ? (removal?.[0] ?? "remove")
+              : swap
+                ? "swap"
+                : "make",
             suffix,
             snapshot: JSON.stringify(cart.items),
           };
@@ -288,9 +405,29 @@ async function turn(message, p, state, call, send, plan) {
         !/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|double|ek|do)\b/.test(
           t,
         )
-      )
-        return ask("How many portions would you like?");
-      const n = remove ? 0 : t.startsWith("double ") ? old.quantity * 2 : qty;
+      ) {
+        state.edit = {
+          quantityId: old.id,
+          snapshot: JSON.stringify(cart.items),
+        };
+        return ask("How many portions of " + old.name + " would you like?");
+      }
+      const subtract = removal ? portions(removal[1]) : old.quantity;
+      if (remove && (subtract < 1 || subtract > old.quantity)) {
+        state.edit = {
+          quantityId: old.id,
+          subtract: true,
+          snapshot: JSON.stringify(cart.items),
+        };
+        return ask(
+          "You have " + old.quantity + " portions. How many should I remove?",
+        );
+      }
+      const n = remove
+        ? old.quantity - subtract
+        : t.startsWith("double ")
+          ? old.quantity * 2
+          : qty;
       if (
         n >= old.quantity &&
         n * old.price + cart.total - old.price * old.quantity >
@@ -323,22 +460,11 @@ async function turn(message, p, state, call, send, plan) {
     return ask(
       "I don’t have a recent single-dish order to repeat. What sounds good?",
     );
-  const filters = {
-    ...(cart.items.length ? state.filters : {}),
-    ...constraints(t),
-  };
-  filters.exclude_allergens = [
-    ...new Set([
-      ...(cart.items.length ? state.filters?.exclude_allergens || [] : []),
-      ...filters.exclude_allergens,
-    ]),
-  ];
+  if (swap) Object.assign(filters, constraints(t));
   if (plan?.max_total > 0)
     filters.max_price = Math.min(filters.max_price ?? Infinity, plan.max_total);
   const hard = cart.max_total ?? filters.max_price;
   if (hard !== undefined) filters.max_price = hard;
-  if (hard === 0)
-    return refuse("No dish fits a ₹0 limit. Clear the cart to reset it.");
   if (!swap && cart.total > (hard ?? Infinity))
     return refuse(
       "Checkout is blocked by your ₹" +
@@ -367,9 +493,27 @@ async function turn(message, p, state, call, send, plan) {
   const parsed = parts.map((part) => ({
     query:
       part.match(/\b(?:chicken|egg|veg|paneer|mutton) biryani\b/)?.[0] ||
-      dishNames.find((n) => part.includes(n)),
+      dishQuery(part),
     quantity: quantity(part),
   }));
+  if (
+    !swap &&
+    !usual &&
+    parsed.length > 1 &&
+    parsed.some((i) => i.query) &&
+    parsed.some((i) => !i.query) &&
+    !plan?.items?.length &&
+    parts.some(
+      (part, i) =>
+        !parsed[i].query &&
+        !/(?:\d+\s*min|under|within|budget|no |allerg|without|free|spicy|mild|veg|jain|avoid|less than|limit|only have|half an hour)/.test(
+          part,
+        ),
+    )
+  )
+    return ask(
+      "I couldn’t identify every item. Which dishes and quantities should I add together?",
+    );
   const multi =
     parsed.length > 1 && parsed.every((i) => i.query) ? parsed : plan?.items;
   if (!swap && !usual && multi?.length > 1) {
@@ -476,12 +620,17 @@ async function turn(message, p, state, call, send, plan) {
     "dessert",
   ].find((c) => t.includes(c));
   if (cuisine || plan?.cuisine) search.cuisine = cuisine || plan.cuisine;
-  const query =
-    dishNames.find((n) => t.includes(n)) ||
-    t.match(
-      /\b(chicken biryani|biryani|paneer|chicken|prawn|dosa|idli|noodles|rice|salad|thali|chaat|paratha|khichdi|brownie|vada|bhel|sambar|mutton|roll|jamun)\b/,
-    )?.[0] ||
-    plan?.items[0]?.query;
+  if (dessertPreference(t) === "only") search.cuisine = "Desserts";
+  const query = dishQuery(t) || plan?.items[0]?.query;
+  if (
+    !query &&
+    !search.cuisine &&
+    !usual &&
+    !named &&
+    dessertPreference(t) !== "only" &&
+    /\b(?:food|meal|lunch|dinner|breakfast|savoury|savory)\b/.test(t)
+  )
+    search.exclude_desserts = true;
   if (
     swap &&
     !query &&
@@ -522,7 +671,7 @@ async function turn(message, p, state, call, send, plan) {
     max_price: Math.max(1, search.max_price),
   });
   if (
-    priceLimit(t) === undefined &&
+    hard === undefined &&
     !results.restaurants.some(
       (r) =>
         (!named || r.id === named.id) &&

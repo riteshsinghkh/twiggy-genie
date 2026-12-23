@@ -24,8 +24,9 @@ export const run = (sql, ...args) => db.prepare(sql).run(...args);
 export const one = (sql, ...args) => db.prepare(sql).get(...args);
 export const secret = () => randomBytes(32).toString("hex");
 export const hash = (s) => createHash("sha256").update(s).digest("hex");
+class RuleError extends Error {}
 export function check(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) throw new RuleError(message);
 }
 const cities = {
   Bengaluru: [12.9716, 77.5946],
@@ -123,7 +124,7 @@ function cartLimits(user) {
 export function restrict(
   user,
   tags,
-  { diet, max_total, personal = false } = {},
+  { diet, max_total, personal = false, desserts } = {},
 ) {
   const p = prefs(user),
     limits = cartLimits(user);
@@ -134,6 +135,8 @@ export function restrict(
   }
   if (max_total !== undefined)
     limits.max_total = Math.min(max_total, limits.max_total ?? Infinity);
+  if (desserts === "exclude") limits.exclude_desserts = true;
+  if (desserts === "only") delete limits.exclude_desserts;
   const extra = tags.filter((a) => !p.allergens.includes(a));
   p.allergens.push(...extra);
   if (p.allergens.length > 30)
@@ -144,6 +147,9 @@ export function restrict(
   let removed = 0;
   for (const id of Object.keys(lines)) {
     if (
+      (limits.exclude_desserts &&
+        restaurantsById.get(byId.get(id).restaurant_id).cuisine ===
+          "Desserts") ||
       !safe(byId.get(id), { ...p, diet: stricterDiet(p.diet, limits.diet) })
     ) {
       delete lines[id];
@@ -164,6 +170,73 @@ export function clearEmptyLimits(user) {
     "UPDATE users SET limits='{}',confirmation=NULL WHERE id=? AND cart='{}'",
     user,
   );
+}
+
+// The auth handler resolves both IDs from verified sessions. Move one whole
+// cart or leave both untouched. Never transfer a guest's approval or address.
+export function transferGuest(guestId, userId) {
+  if (!guestId || guestId === userId) return "";
+  db.exec("SAVEPOINT guest_cart");
+  try {
+    const guest = one(
+      "SELECT cart,profile,limits FROM users WHERE id=? AND email IS NULL",
+      guestId,
+    );
+    if (!guest || guest.cart === "{}") return "";
+    const account = one(
+      "SELECT cart,profile,limits FROM users WHERE id=? AND email IS NOT NULL",
+      userId,
+    );
+    if (!account || account.cart !== "{}")
+      return "Your saved cart already has items. We kept it and left out the guest items.";
+    const source = JSON.parse(guest.profile);
+    const target = JSON.parse(account.profile);
+    if (source.city !== target.city)
+      return "Guest items are unavailable in your saved delivery city. Choose dishes near your address.";
+
+    const incoming = JSON.parse(guest.limits);
+    const limits = JSON.parse(account.limits);
+    if (incoming.max_total != null)
+      limits.max_total = Math.min(
+        incoming.max_total,
+        limits.max_total ?? Infinity,
+      );
+    if (incoming.exclude_desserts) limits.exclude_desserts = true;
+    const guestDiet = stricterDiet(source.diet, incoming.diet);
+    if (stricterDiet(target.diet, guestDiet) !== target.diet)
+      limits.diet = stricterDiet(limits.diet, guestDiet);
+    const extra = source.allergens.filter((a) => !target.allergens.includes(a));
+    if (extra.length)
+      limits.allergens = [...new Set([...(limits.allergens || []), ...extra])];
+    run("UPDATE users SET limits=? WHERE id=?", JSON.stringify(limits), userId);
+
+    // Use the same validation as a normal add, including restaurant,
+    // dietary and explicit spending constraints. Default budgets are soft.
+    const [first, ...rest] = Object.entries(JSON.parse(guest.cart)).map(
+      ([dish_id, quantity]) => ({ dish_id, quantity }),
+    );
+    execute(userId, "add_to_cart", {
+      ...first,
+      additional_items: rest,
+      allow_budget_review: true,
+    });
+    run(
+      "UPDATE users SET cart='{}',limits='{}',confirmation=NULL WHERE id=?",
+      guestId,
+    );
+    return (
+      "Your guest cart is ready for review." +
+      (extra.length
+        ? " Guest allergy exclusions still apply to this cart."
+        : "")
+    );
+  } catch (err) {
+    db.exec("ROLLBACK TO guest_cart");
+    if (!(err instanceof RuleError)) throw err;
+    return "We couldn’t bring over your guest cart. " + err.message;
+  } finally {
+    db.exec("RELEASE guest_cart");
+  }
 }
 const rid = z.string().regex(/^R\d{3}$/),
   did = z.string().regex(/^D\d{4}$/);
@@ -199,6 +272,7 @@ const cart = z.object({
   budget: number,
   max_total: number.optional(),
   cart_diet: diet.optional(),
+  exclude_desserts: z.boolean().optional(),
   eta_minutes: number,
   restaurant: z.string().nullable(),
 });
@@ -226,6 +300,7 @@ const filters = {
   veg: z.boolean().optional(),
   diet: diet.optional(),
   exclude_allergens: allergies.optional(),
+  exclude_desserts: z.boolean().optional(),
   max_price: money.optional(),
   min_rating: number.min(0).max(5).optional(),
   max_eta_minutes: number.int().positive().optional(),
@@ -302,6 +377,8 @@ const descriptions = {
   veg: "Require vegetarian dishes",
   diet: "Extra dietary restriction, never relaxes the profile",
   exclude_allergens: "Additional allergens to exclude",
+  exclude_desserts:
+    "Only savoury menu categories. Cart-level exclusions still apply.",
   max_price: "Inclusive per-serving price in INR",
   min_rating: "Minimum rating out of five",
   max_eta_minutes: "Maximum preparation plus travel time in minutes",
@@ -331,7 +408,17 @@ function status(user, id) {
           user,
         )
       : one("SELECT * FROM orders WHERE user=? AND id=?", user, id);
-  if (!row) return null;
+  return row ? orderDetails(row) : null;
+}
+export function orderHistory(user) {
+  return db
+    .prepare(
+      "SELECT * FROM orders WHERE user=? ORDER BY created DESC,rowid DESC",
+    )
+    .all(user)
+    .map(orderDetails);
+}
+function orderDetails(row) {
   return {
     ...JSON.parse(row.snapshot),
     created_at: row.created,
@@ -345,6 +432,7 @@ function execute(user, name, a) {
   const p = prefs(user);
   const limits = cartLimits(user);
   p.diet = stricterDiet(p.diet, limits.diet);
+  if (limits.allergens) p.allergens.push(...limits.allergens);
   if (name === "add_to_cart" && a.max_total !== undefined)
     limits.max_total = Math.min(limits.max_total ?? Infinity, a.max_total);
   const info = ({ description, lat, lng, ...r }) => ({
@@ -352,6 +440,11 @@ function execute(user, name, a) {
     travel_minutes: travel({ lat, lng }, p),
   });
   function menu(r) {
+    if (
+      (limits.exclude_desserts || a.exclude_desserts) &&
+      r.cuisine === "Desserts"
+    )
+      return [];
     const q = (a.query?.toLowerCase().trim() || "").split(/\s+/);
     return menuFor(r)
       .filter(
@@ -459,6 +552,10 @@ function execute(user, name, a) {
   const items = Object.entries(lines).map(([id, quantity]) => {
     const d = byId.get(id),
       r = restaurantsById.get(d.restaurant_id);
+    check(
+      !limits.exclude_desserts || r.cuisine !== "Desserts",
+      "Desserts are excluded from this cart.",
+    );
     check(safe(d, p), "Blocked by your diet or allergy settings");
     check(
       r.city === p.city && r.is_open,
@@ -499,6 +596,7 @@ function execute(user, name, a) {
   const snapshot = {
     max_total: limits.max_total,
     cart_diet: limits.diet,
+    exclude_desserts: limits.exclude_desserts,
     items,
     total,
     budget: p.budget,
@@ -557,7 +655,11 @@ function execute(user, name, a) {
     "INSERT INTO orders(id,user,snapshot,created) VALUES(?,?,?,?)",
     id,
     user,
-    JSON.stringify(snapshot),
+    JSON.stringify({
+      ...snapshot,
+      delivery_address: p.address + ", " + p.city,
+      payment: "Pay on delivery · Demo",
+    }),
     Date.now(),
   );
   run(

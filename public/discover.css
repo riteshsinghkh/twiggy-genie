@@ -1,0 +1,176 @@
+#discoverDialog {
+  width: min(700px, 95vw);
+  height: min(760px, 91dvh);
+  max-height: 94dvh;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+}
+#discoverDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.discover-header,
+.discover-footer,
+.discover-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.discover-header {
+  padding: 14px 18px 10px;
+}
+.discover-header h2 {
+  margin: 0;
+  flex: 1;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.discover button {
+  min-height: 42px;
+}
+.discover-close,
+.discover-back {
+  min-width: 42px;
+  background: #f7f4ef;
+}
+.discover-search {
+  margin: 0 18px;
+  padding: 12px 14px;
+  border: 1px solid #cec6bc;
+  border-radius: 12px;
+  min-width: 0;
+  font-size: 16px;
+}
+.discover-filters {
+  display: flex;
+  gap: 6px;
+  padding: 12px 18px 0;
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+}
+.discover-filters:empty {
+  display: none;
+}
+.discover-filters button {
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  padding: 7px 12px;
+  min-height: 36px;
+  border-radius: 20px;
+  font-size: 13px;
+}
+.discover-cuisine[aria-pressed="true"] {
+  color: white;
+  background: var(--ink);
+}
+.discover-status,
+.discover-note,
+.discover-meta,
+.discover-allergens {
+  font-size: 13px;
+  color: #676059;
+  line-height: 1.5;
+}
+.discover-status {
+  padding: 12px 18px;
+}
+.discover-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  padding: 0 18px 16px;
+  overflow-wrap: anywhere;
+}
+.discover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+  align-content: start;
+}
+.discover-restaurant,
+.discover-info {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  text-align: left;
+}
+.discover button.discover-restaurant {
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  align-content: start;
+}
+.discover-restaurant:hover {
+  border-color: var(--orange);
+}
+.discover-cuisine-name,
+.discover-diet {
+  font-size: 12px;
+  font-weight: 650;
+  background: var(--cream);
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #9d3309;
+}
+.discover-diet[data-type="veg"] {
+  background: #edf8ee;
+  color: #196340;
+}
+.discover-restaurant b,
+.discover-info b {
+  font-size: 16px;
+}
+.discover-meta,
+.discover-pick {
+  font-weight: 400;
+}
+.discover-pick {
+  border-top: 1px dashed var(--line);
+  width: 100%;
+  padding-top: 9px;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.discover-item {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.discover-add {
+  color: #16603b;
+  background: #edf8ee;
+  border: 1px solid #b7debf;
+  min-width: 76px;
+}
+.discover-footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.discover-cart {
+  background: #bf390c;
+  color: white;
+  white-space: nowrap;
+  padding: 10px 16px;
+}
+.discover :focus-visible {
+  outline: 2px solid #ab3d12;
+  outline-offset: -2px;
+}
+@media (max-width: 460px) {
+  .discover-header h2 {
+    font-size: 18px;
+  }
+  .discover-header,
+  .discover-list,
+  .discover-footer,
+  .discover-filters,
+  .discover-status {
+    padding-inline: 14px;
+  }
+  .discover-search {
+    margin-inline: 14px;
+  }
+}
