@@ -19,6 +19,7 @@ const groups = {
   seafood: /\bsea[ -]?food\b/,
 };
 const allergyCues = [
+  /\b(?:throw up|vomit(?:ing)?|anaphylaxis|(?:do not|don't|never) tolerate|must avoid|makes? me ill|breakout|upsets? my stomach)\b/,
   /\b(?:allerg|intoleran|sensitive|sensitivity|anaphyla|react(?:ion|s)?\b|celiac|coeliac)/,
   /\b(?:dangerous|unsafe|stay away|off[ -]limits|bad for me|steer clear|not safe|forbidden|strictly avoid)\b/,
   /\b(?:can't|cannot|can not|must not|mustn't|unable to) (?:eat|have|tolerate|handle|consume|touch|do|risk|take)\b/,
@@ -27,9 +28,9 @@ const allergyCues = [
   /\b(?:suit nahi karta|se dikkat|se problem|se parhez|nahi kha sakta|nahi kha sakti)\b/,
 ];
 const exclusionPrefix =
-  /\b(?:no(?! more than)|without|avoid|exclude|excluding|leave out|not allowed|skip|minus|hold the|free of|(?:don't|do not) (?:want|add|include|eat))\b(.*)/;
+  /\b(?:anything but|everything except|free from|never include|never add|keep out|no(?! more than)|without|avoid|exclude|excluding|leave out|not allowed|skip|minus|hold the|free of|(?:don't|do not) (?:want|add|include|eat))\b(.*)/;
 const exclusionSuffix =
-  /^[ -]*(?:free|is a no|are a no|nahin?|nhi|mat daal|mat dal|bilkul nahin?|is off|are off|can kill|could kill|must be avoided)\b/;
+  /^[ -]*(?:free|(?:is|are) (?:a |an )?(?:big |absolute |strict |hard )?no|nahin?|nhi|mat daal|mat dal|bilkul nahin?|is off|are off|can kill|could kill|must be avoided)\b/;
 export function exclusions(raw) {
   const text = normalize(raw.replaceAll("\n", ";"))
     .replace(/\bshell[ -]fish\b/g, "shellfish")
@@ -41,6 +42,14 @@ export function exclusions(raw) {
   )) {
     const signal = allergyCues.some((cue) => cue.test(segment));
     const marked = segment.match(exclusionPrefix);
+    // Known exclusions must not conceal another allergen that the dataset cannot verify.
+    if (
+      (signal || marked || /[ -]free\b/.test(segment)) &&
+      /\b(?:sesame|til|mustard|celery|lupin|sulphites?|sulfites?|kiwi|buckwheat|chickpeas?|strawberr(?:y|ies)|mushrooms?|corn|coconut)\b/.test(
+        segment,
+      )
+    )
+      result.add("unidentified");
     let found = false;
     for (const [key, pattern] of Object.entries(groups)) {
       const match = segment.match(pattern);
@@ -64,6 +73,7 @@ export function exclusions(raw) {
 const timeOrCount =
   /^(?:min|hour|hr|people|person|serving|portion|guest|plate|item|dish|friend|log\b|ghant)/;
 const ceilingPrefix = [
+  /\b(?:nothing (?:over|above|more than)|(?:do not|don't|never|can't|cannot) go above|(?:only )?want to spend|keep (?:it|the total) (?:within|at)|can afford|should(?:n't| not) exceed)$/,
   /\b(?:no more than|not more than|at most|up to|upto|within|keep it at)$/,
   /\b(?:budget|limit|cap|max(?:imum)?)(?: (?:of|is|to|at|for|only|should be|set to))?$/,
   /\b(?:don't|do not|never|not to|can't|cannot) (?:go over|exceed|spend over|spend more than)$/,
@@ -91,7 +101,7 @@ export function priceLimit(raw) {
       values.push(+m[0] - 1);
     } else if (
       ceilingPrefix.some((rule) => rule.test(before)) ||
-      /^(?:max(?:imum)?|or less|tops|tak|(?:ka )?budget|limit|cap|or below|ke andar|se zyada nahin?|or lower|is all i (?:have|can afford))\b/.test(
+      /^(?:is (?:my |the )?(?:limit|cap|budget|maximum)|max(?:imum)?|or less|tops|tak|(?:ka )?budget|limit|cap|or below|ke andar|se zyada nahin?|or lower|is all i (?:have|can afford))\b/.test(
         after,
       ) ||
       (currency &&

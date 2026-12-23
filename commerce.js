@@ -350,9 +350,21 @@ export const tools = {
     cart,
   ],
   view_cart: [
-    "View cart, total and latest order.",
-    {},
-    cart.extend({ latest_order: order.nullable() }),
+    "View cart, total and latest order. Optionally include recent purchases for repeat orders.",
+    { include_history: z.boolean().optional() },
+    cart.extend({
+      latest_order: order.nullable(),
+      recent_orders: z
+        .array(
+          z.object({
+            restaurant: z.string(),
+            items: z.array(
+              dish.pick({ id: true, restaurant_id: true }).extend({ quantity }),
+            ),
+          }),
+        )
+        .optional(),
+    }),
   ],
   preview_order: [
     "Show this preview to the customer and wait for explicit approval. Valid for 5 minutes.",
@@ -376,6 +388,8 @@ const descriptions = {
   cuisine: "Cuisine name, e.g. South Indian",
   veg: "Require vegetarian dishes",
   diet: "Extra dietary restriction, never relaxes the profile",
+  include_history:
+    "Return up to 30 recent non-cancelled baskets in this city, newest first",
   exclude_allergens: "Additional allergens to exclude",
   exclude_desserts:
     "Only savoury menu categories. Cart-level exclusions still apply.",
@@ -417,6 +431,18 @@ export function orderHistory(user) {
     )
     .all(user)
     .map(orderDetails);
+}
+// Keep recently completed deliveries long enough to emit the terminal transition.
+export function deliveryUpdates(user) {
+  return db
+    .prepare(
+      "SELECT * FROM orders WHERE user=? AND created>=? ORDER BY created DESC,rowid DESC",
+    )
+    .all(user, Date.now() - 120000)
+    .map((row) => {
+      const { order_id, restaurant, status } = orderDetails(row);
+      return { order_id, restaurant, status };
+    });
 }
 function orderDetails(row) {
   return {
@@ -603,7 +629,23 @@ function execute(user, name, a) {
     eta_minutes: Math.max(0, ...items.map((i) => i.eta_minutes)),
     restaurant: restaurantsById.get(items[0]?.restaurant_id)?.name ?? null,
   };
-  if (name === "view_cart") return { ...snapshot, latest_order: status(user) };
+  if (name === "view_cart") {
+    const result = { ...snapshot, latest_order: status(user) };
+    if (a.include_history) {
+      const history = db
+        .prepare(
+          "SELECT snapshot FROM orders WHERE user=? AND cancelled=0 ORDER BY created DESC,rowid DESC LIMIT 30",
+        )
+        .all(user);
+      result.recent_orders = history
+        .map((row) => JSON.parse(row.snapshot))
+        .filter(
+          (o) =>
+            restaurantsById.get(o.items[0]?.restaurant_id)?.city === p.city,
+        );
+    }
+    return result;
+  }
   if (name === "add_to_cart") {
     run(
       "UPDATE users SET cart=?,limits=?,confirmation=NULL WHERE id=?",

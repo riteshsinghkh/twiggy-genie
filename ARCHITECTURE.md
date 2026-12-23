@@ -31,7 +31,7 @@ An external assistant can skip any conversational instruction. Both HTTP and MCP
 
 A preview issues a fresh 256-bit random ID. SQLite keeps its digest, a five-minute expiry, approval stage and a digest binding the profile and full server-computed cart snapshot. Each replacement supersedes the old ID. Placement validates all fields inside BEGIN IMMEDIATE. Above ₹2,000 or above the default budget the first valid submission rotates the ID and returns a second preview. A valid final approval inserts the order and clears both cart and confirmation atomically. Racing requests cannot place the same cart twice. The server verifies possession of the confirmation ID. External clients must still show the preview and collect human consent. The protocol alone cannot prove a human spoke.
 
-### Browser checkout
+### Browser approval
 
 Genie keeps the MCP `confirmation_id` in the server’s chat session. The streamed review contains a separate `review_id` for the active checkout buttons in chat and the cart. **Place order** and **Confirm again** submit “yes” through `POST /api/chat`. **Not now** submits “no” and leaves the items in the cart. The server checks a supplied review ID against the current session’s preview before processing the reply. A fresh review gets a new ID, so a repeated click on the first approval cannot authorize the second. Typed approval uses the same placement path.
 
@@ -47,12 +47,20 @@ Vague prompts, unresolved restaurant names and edits with no target produce one 
 
 For edits Genie matches all identifying words against one cart line. When several items share a name, Genie asks for the target and keeps the proposed action for one turn. A changed cart invalidates this follow-up. The checkout ID is separate from the clarification state.
 
+## Preference memory
+
+For repeat requests Genie calls `view_cart` with `include_history`. The service reads the current user’s 30 most recent non-cancelled orders and keeps only baskets in the current city. The optional field exposes restaurant names, restaurant and dish IDs, and quantities. It omits addresses and payment information. A usual meal is a complete combination of dish IDs and quantities, ranked by frequency with recency breaking ties. An explicit restaurant narrows the candidates. “Same as last time” only considers the newest match. A nonempty cart prevents automatic merging.
+
+Genie rechecks the live menu for every line. It skips unavailable or incompatible combinations and can repeat at most ten distinct lines in one atomic add. Prices come from the current menu. The cart and checkout still enforce the active profile, restrictions and double confirmation. No previous approval can authorize a new order.
+
+When a search fails, Genie can present clearly labelled alternatives priced for the requested quantity. Choosing one rechecks the cart and menu. It never silently substitutes a different dish.
+
 ## Delivery and operational limits
 
 Travel time is straight-line distance using a local planar approximation at 24 km/h, rounded up to minutes. The address uses supplied latitude and longitude or the city centre. Street text is not geocoded. Dish ETA adds preparation time. Concurrent items use the slowest ETA. The supplied is_open flag is authoritative. Prices have no extra fees.
 
 Status advances every 15 seconds from PLACED through ACCEPTED, PREPARING and OUT_FOR_DELIVERY to DELIVERED. It is computed from creation time on reads so restarts preserve progress. Cancellation is terminal. SSE checks for changes every 1.5 seconds. This accelerated clock is independent of estimated delivery minutes.
 
-The **Latest order** card uses the cart stream. **My orders** loads the current user’s snapshots from `GET /api/orders` in reverse chronological order. While the dialog is open, it also refreshes older active orders because the stream covers only the latest one. The dialog asks for confirmation before submitting a cancellation for a specific order. The commerce service checks ownership and permits cancellation only during PLACED and ACCEPTED.
+The **Latest order** card uses the cart stream. **My orders** loads the current user’s snapshots from `GET /api/orders` in reverse chronological order. The stream also sends the order ID, restaurant and status for each order created in the last two minutes, including its terminal transition. The browser compares statuses by order ID and updates both chat and open history cards. The NDJSON chat stream includes a pending tool name followed by the result summary and elapsed time. The placement credential is withheld. The dialog asks for confirmation before submitting a cancellation for a specific order. The commerce service checks ownership and permits cancellation only during PLACED and ACCEPTED.
 
 The app uses one Node process and SQLite for a small demo. Public production use would require stronger abuse controls on guest creation, session cleanup, durable shared conversation state, monitoring and a verified ingredient feed. Allergy checks use dataset labels plus a few explicit ingredient aliases. Unknown profile allergens block matches. Cross-contact and unlisted ingredients cannot be verified. The app is a simulation.

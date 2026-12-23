@@ -75,6 +75,77 @@ function clarification(send, text) {
   return text;
 }
 
+function selectionKey(cart, p) {
+  return JSON.stringify([
+    cart.items,
+    p.city,
+    cart.max_total,
+    cart.cart_diet,
+    cart.exclude_desserts,
+    p.diet,
+    p.allergens,
+  ]);
+}
+
+// A substitution needs an explicit choice. Never silently relax spending,
+// dietary, time or spice constraints to fulfil an unavailable request.
+export async function offerAlternatives({
+  p,
+  cart,
+  state,
+  filters,
+  count,
+  query,
+  call,
+  send,
+}) {
+  const ceiling = cart.max_total;
+  const perItem = ceiling == null ? 100000 : Math.floor(ceiling / count);
+  if (perItem < 1) return;
+  const related = query?.match(/\b(chicken|paneer|mutton|egg|prawn)\b/i)?.[0];
+  const search = {
+    ...filters,
+    max_price: perItem,
+    exclude_desserts: true,
+    ...(related ? { query: related } : {}),
+  };
+  const { restaurants } = await call("search_restaurants", search);
+  const options = [];
+  for (const r of restaurants) {
+    const d = r.best_match;
+    if (related && !d.name.toLowerCase().includes(related.toLowerCase()))
+      continue;
+    if (options.some((o) => o.name === d.name)) continue;
+    options.push({ ...dishOption(r, d), quantity: count });
+  }
+  options.sort((a, b) => a.price - b.price);
+  options.splice(3);
+  if (!options.length) return;
+  state.browse = {
+    kind: "dishes",
+    options,
+    search,
+    snapshot: selectionKey(cart, p),
+    filters,
+  };
+  const choices = options.map((o, i) => ({
+    label: i + 1 + " · " + count + " × " + o.name + " · ₹" + count * o.price,
+    message: "option " + (i + 1),
+  }));
+  send({ action: "alternatives", options, choices });
+  const lines = options.map(
+    (o, i) =>
+      choices[i].label + " · " + o.restaurant + " · " + o.eta_minutes + " min",
+  );
+  return [
+    "No exact match in " +
+      p.city +
+      ". Nothing added. Here are savoury alternatives with the full totals.",
+    ...lines,
+    "Would you like one of these instead? Reply with its number.",
+  ].join("\n");
+}
+
 export async function browse({
   t,
   p,
@@ -198,7 +269,7 @@ export async function browse({
         "?",
     );
   }
-  if (remaining < 1) {
+  if (remaining < 1 && !selected?.quantity) {
     send({ action: "refuse" });
     return (
       "There’s no room left in your ₹" +
@@ -207,15 +278,7 @@ export async function browse({
     );
   }
 
-  const snapshot = JSON.stringify([
-    cart.items,
-    p.city,
-    cart.max_total,
-    cart.cart_diet,
-    cart.exclude_desserts,
-    p.diet,
-    p.allergens,
-  ]);
+  const snapshot = selectionKey(cart, p);
   if (selected && previous.kind === "dishes") {
     if (snapshot !== previous.snapshot)
       return clarification(
@@ -231,7 +294,8 @@ export async function browse({
       !menu.restaurant.is_open ||
       !item ||
       item.price !== selected.price ||
-      item.price > remaining
+      item.price * (selected.quantity ?? 1) >
+        (selected.quantity && cart.max_total == null ? Infinity : remaining)
     ) {
       return clarification(
         send,
@@ -241,7 +305,7 @@ export async function browse({
     await call("add_to_cart", {
       dish_id: item.id,
       restaurant_id: item.restaurant_id,
-      quantity: 1,
+      quantity: selected.quantity ?? 1,
       allow_budget_review: true,
       ...(cart.max_total != null ? { max_total: cart.max_total } : {}),
     });

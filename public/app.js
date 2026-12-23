@@ -13,8 +13,7 @@ let token = sessionStorage.token,
   p,
   guest = true,
   stream,
-  busy = false,
-  lastStatus;
+  busy = false;
 const defaults = {
   city: "Bengaluru",
   address: "City centre",
@@ -56,7 +55,7 @@ function bubble(text, cls = "reply") {
 function scrollDown() {
   $("thread").scrollTop = $("thread").scrollHeight;
 }
-const updateOrders = setupOrders({
+const { update: updateOrders, progress } = setupOrders({
   button: $("orders"),
   track: $("track"),
   load: async () => (await api("orders")).orders,
@@ -164,14 +163,27 @@ function render(c) {
     ),
     el("b", "₹" + (c.max_total ?? c.budget)),
   );
-  const o = c.latest_order;
-  updateOrders(o);
-  if (o) {
-    const status = o.status.replaceAll("_", " ");
-    if (lastStatus && lastStatus !== o.status)
-      bubble("Order update · " + status, "update");
-    lastStatus = o.status;
+  updateOrders(c.latest_order);
+}
+let seenDeliveries = new Map();
+function handleStream(c) {
+  const next = new Map();
+  for (const order of c.deliveries || []) {
+    const previous = seenDeliveries.get(order.order_id);
+    if (previous && previous !== order.status)
+      bubble(
+        order.restaurant +
+          " · #" +
+          order.order_id.slice(-6) +
+          " · " +
+          order.status.replaceAll("_", " "),
+        "update",
+      );
+    next.set(order.order_id, order.status);
+    progress(order);
   }
+  seenDeliveries = next;
+  render(c);
 }
 $("mobile-cart").onclick = () =>
   $("cart").parentElement.scrollIntoView({ block: "center" });
@@ -249,13 +261,23 @@ async function watchCart() {
   const signal = stream.signal;
   while (!signal.aborted) {
     try {
-      await read(await api("events", undefined, "GET", signal), render);
+      await read(await api("events", undefined, "GET", signal), handleStream);
     } catch {
       if (signal.aborted) return;
     }
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
 }
+const labels = {
+  view_cart: "Checking your cart",
+  search_restaurants: "Finding restaurants",
+  get_menu: "Checking the menu",
+  add_to_cart: "Updating your cart",
+  preview_order: "Reviewing the total",
+  place_order: "Submitting your approval",
+  track_order: "Tracking your order",
+  cancel_order: "Cancelling your order",
+};
 async function submit(message, voice = false, label = message, review_id) {
   if (busy || !message.trim()) return;
   busy = true;
@@ -281,6 +303,8 @@ async function submit(message, voice = false, label = message, review_id) {
     await read(
       await api("chat", { message, review_id, visible_review }),
       (event) => {
+        if (event.running)
+          summary.textContent = (labels[event.running] || event.running) + "…";
         if (event.review) previewText = "";
         if (event.choices) choices = event.choices;
         if (event.profile) showProfile(event.profile);
@@ -300,6 +324,8 @@ async function submit(message, voice = false, label = message, review_id) {
             ),
           );
         }
+        if (event.text && !count && !event.running)
+          summary.textContent = "Genie";
         if (event.text && previewText !== undefined) previewText += event.text;
         else if (event.text) {
           reply ??= bubble("");

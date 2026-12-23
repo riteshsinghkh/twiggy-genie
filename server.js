@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import {
   one,
   orderHistory,
+  deliveryUpdates,
   transferGuest,
   run,
   tools,
@@ -284,7 +285,10 @@ app.post("/api/chat", async (req, res) => {
   busy.add(id);
   state.lastActive = Date.now();
   chatState.set(hash(req.token), state);
-  res.set("Content-Type", "application/x-ndjson");
+  res.set({
+    "Content-Type": "application/x-ndjson",
+    "X-Accel-Buffering": "no",
+  });
   res.flushHeaders();
   const send = (data) => res.write(JSON.stringify(data) + "\n");
   try {
@@ -390,7 +394,7 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 app.get("/api/events", (req, res) => {
-  res.set("Content-Type", "text/event-stream");
+  res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
   res.flushHeaders();
   let prev;
   const tick = () => {
@@ -403,7 +407,10 @@ app.get("/api/events", (req, res) => {
     )
       return res.end();
     const cart = checkout(req);
-    const data = JSON.stringify(cart);
+    const data = JSON.stringify({
+      ...cart,
+      deliveries: deliveryUpdates(req.user),
+    });
     if (data !== prev) res.write("data: " + data + "\n\n");
     else res.write(": alive\n\n");
     prev = data;

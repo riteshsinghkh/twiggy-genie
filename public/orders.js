@@ -60,8 +60,7 @@ export function setupOrders({ button, track, load, cancel }) {
   const details = action("order-details", "View details", open);
   const cards = new Map();
   let latest,
-    session = 0,
-    timer;
+    session = 0;
 
   function addCard(order) {
     const card = node("div", "order-card");
@@ -165,7 +164,6 @@ export function setupOrders({ button, track, load, cancel }) {
   }
 
   async function refresh(current) {
-    clearTimeout(timer);
     try {
       const orders = await load();
       if (current !== session || !dialog.open) return;
@@ -177,13 +175,6 @@ export function setupOrders({ button, track, load, cancel }) {
         if (cards.has(order.order_id)) updateCard(order);
         else list.append(addCard(order));
       }
-      // The cart stream only covers the latest order.
-      if (
-        orders
-          .slice(1)
-          .some((o) => !["CANCELLED", "DELIVERED"].includes(o.status))
-      )
-        timer = setTimeout(() => refresh(current), 5000);
     } catch (e) {
       if (current === session && dialog.open)
         notice.replaceChildren(
@@ -194,7 +185,6 @@ export function setupOrders({ button, track, load, cancel }) {
   }
   function clear() {
     session++;
-    clearTimeout(timer);
     cards.clear();
     list.replaceChildren();
     notice.textContent = "";
@@ -252,5 +242,10 @@ export function setupOrders({ button, track, load, cancel }) {
     }
     track.append(line);
   }
-  return update;
+  return {
+    update,
+    progress(order) {
+      if (dialog.open && cards.has(order.order_id)) updateCard(order);
+    },
+  };
 }

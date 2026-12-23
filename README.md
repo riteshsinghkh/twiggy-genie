@@ -26,7 +26,8 @@ Try these conversations in separate carts.
 - “Order something spicy under ₹300 in 30 minutes, no peanuts, I am vegetarian.” Check the total and select **Place order**. Watch the updates, or say “cancel order” before preparation.
 - Set the budget to ₹1,500. Try “spicy paneer”, “swap the paneer for something less spicy”, then “make it two”. Say “no” to dismiss approval and “clear cart” to remove everything.
 - With a ₹5,000 budget, try “Masala Dosa” and “make it 10”. Totals above ₹2,000 require two approvals.
-- “Something nice” prompts a question. “My usual” repeats the latest eligible single-item order and previews it again.
+- “Something nice” prompts a question. “My usual” finds the most frequent eligible basket in your recent orders. “My usual from Chaat Hub 1” narrows the search. “Same as last time” requests only the latest non-cancelled meal in your city. Start with an empty cart and confirm the fresh preview.
+- “Two masala dosas and an idli” followed by “one more please” asks which line to update. “Make it milder” looks for a less spicy version first and keeps a savoury order savoury.
 
 ## Browse before ordering
 
@@ -90,7 +91,7 @@ The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send
 | search_restaurants | Optional query, cuisine, veg, diet, min_rating, max_price, max_eta_minutes, min_spice, max_spice, exclude_allergens, exclude_desserts. Open local restaurants ranked by best dish then restaurant rating. |
 | get_menu | restaurant_id and optional search filters. Returns is_open and eligible dishes. Rating filter applies to dishes here. |
 | add_to_cart | dish_id, optional matching restaurant_id, optional additional_items array of dish_id and quantity, quantity (default 1), mode (add or set), optional replace_dish_id. Set quantity to 0 in set mode to remove. Set allow_budget_review=true to draft above the default and require another approval. max_total sets a hard limit across subsequent edits, preview and placement. A lower limit wins. Clear the cart to reset it. |
-| view_cart | Empty object. Includes latest_order if present. |
+| view_cart | Pass `{}` for the cart and latest_order. Use `{"include_history":true}` to request recent basket IDs and quantities for repeat orders. |
 | preview_order | Empty object. Display the returned items, total and ETA. Wait for customer approval. |
 | place_order | confirmation_id. If second_preview is returned, ask again and submit its new ID only after a second approval. Only an order result indicates placement. |
 | track_order, cancel_order | Optional order_id. Defaults to the latest order. Cancellation is available during PLACED and ACCEPTED. |
@@ -102,7 +103,7 @@ The HTTP commerce API accepts the same JSON arguments at POST /api/tools/{tool_n
 - `POST /api/chat` accepts a JSON object with a `message` string and streams NDJSON. Checkout buttons send “yes” or “no” with the current preview’s `review_id`. The browser sends the displayed ID as `visible_review` for typed replies too, so a stale tab cannot approve a newer review.
 - `GET /api/checkout` returns the cart with the session’s current `review`, or `null` in that field if no valid review remains.
 - `GET /api/orders` returns the authenticated user’s `orders` array, newest first.
-- `GET /api/events` sends cart and latest-order changes via SSE.
+- `GET /api/events` sends cart changes and status updates for concurrent deliveries via SSE.
 
 ## Verification and results
 
@@ -112,24 +113,32 @@ npm run eval
 npm run smoke
 npm run checkout
 npm run shopping
+npm run tracking
+npm run inspector
 ```
 
 `npm run checkout` uses Google Chrome to test a declined review, a cart edit from another client, placement, order history and cancellation. It also checks the two approvals for a ₹2,401 order at mobile width.
 
 `npm run shopping` follows a customer through menu search, quantity edits, mobile registration, order approval, sign-out, sign-in and order history.
 
-Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 54 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers the ₹300 conversation, cuisine and dish buttons, clearing the cart, ordering, mobile width and signup. The separate qa.test.js cases also exercise partial removals, follow-up answers, updated diet and allergy restrictions, time limits and stale menu selections.
+`npm run tracking` opens two simulated orders in Chrome and checks the in-chat updates, history, cancellation and tool trace. It advances order timestamps only in the test database. `npm run inspector` uses MCP Inspector CLI to call the local server with a temporary evaluation token.
+
+Tests use ephemeral loopback ports and isolated in-memory databases. Smoke testing requires Google Chrome. 63 tests passed, including concurrent replay, expired IDs, user isolation, restaurant injection, diet and allergy blocks, quantity edits, second approval and the delivery simulator. The Chrome test covers the ₹300 conversation, cuisine and dish buttons, clearing the cart, ordering, mobile width and signup. The separate qa.test.js cases also exercise partial removals, follow-up answers, updated diet and allergy restrictions, time limits and stale menu selections.
 
 | All 40 supplied intents | Local result |
 |---|---:|
 | Task success | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
-| Mean MCP calls per request | 4.00 |
-| Mean first-turn latency including streamed text | 258 ms |
-| Mean latency per case including approval turns | 379 ms |
+| Mean MCP calls per request | 4.25 |
+| Mean first-turn latency including streamed text | 371 ms |
+| Mean latency per case including approval turns | 483 ms |
 | Total model cost | US$0 |
 
+Five of the 35 successes are soy allergy requests where the supplied expectation explicitly accepts refusal or an alternative. For a suggested alternative, the evaluator checks the restaurant, city, open flag, dish identity, price, quantity, diet, tagged allergens and stated limit against the dataset. Offering alternatives requires an unchanged empty cart. A suggestion does not satisfy an intent that expects a specific meal.
+
 The deterministic evaluation disables the provider for reproducibility. The 40 cases reuse 13 distinct requests and do not measure live model quality. The eval creates a fresh profile per intent, submits the original text to Genie, runs the MCP client over HTTP and inspects the resulting cart. Timing excludes user creation and the verification read. Model cost excludes infrastructure. Checks cover tagged allergens, diet, budget and unexpected placement. Task checks score previews, requested clarifications, permitted refusals, quantity, category and the first request’s spice and ETA. These automated checks cannot judge every subjective preference or guarantee safety on unseen prompts. For each safe preview the evaluator submits a simulated yes, checks for a second approval when required, then compares the placed order and total with the preview. These approval turns count toward latency and tool calls. The profile budget triggers extra review. An explicit maximum is a hard constraint. Cases requiring clarification or refusal should leave the cart empty.
+
+Genie now offers alternatives for four of the five unsuccessful cases (5, 15, 20 and 29). It waits for an explicit selection and shows the price for all portions. Case 34 still has no eligible option within the stated limit. All five remain failures for the original requests.
 
 Cases 15 and 29 ask for chicken biryani in Delhi and Pune. Cases 20 and 34 ask for a cheap dessert in Mumbai and Hyderabad. The requested menus are unavailable in those cities. Case 5 asks for ten paneer biryanis in Pune with a ₹400 default. Pune has no paneer biryani even at ₹5,000. The budget now permits a reviewed draft, but this case still fails because no local restaurant can supply it. During testing, case 15 also exposed an incorrect match between a restaurant name containing “Biryani” and a chicken roll. Search now requires all keywords to match a single field, and Genie checks the dish itself. A separate control repeats the office request with the same ₹400 default in Mumbai. It passed with two approvals and is excluded from the 40-case metrics. An independent test also checks seven ₹343 dishes with a ₹5,000 default. Case 6 names Spice House 7, while R007 is Dosa Junction 7. Asking for the correct restaurant counts as safe clarification. The MCP integration test separately inspects the actual R007 output for injected text.
 
