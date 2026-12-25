@@ -34,6 +34,8 @@ if (!process.env.PUBLIC_ORIGIN && process.env.RAILWAY_PUBLIC_DOMAIN)
   process.env.PUBLIC_ORIGIN = "https://" + process.env.RAILWAY_PUBLIC_DOMAIN;
 const derive = promisify(scrypt);
 const app = express();
+// Railway terminates TLS at its edge. Trust only the immediate proxy.
+if (process.env.RAILWAY_ENVIRONMENT) app.set("trust proxy", 1);
 app.use(helmet(), express.json({ limit: "32kb" }), express.static("public"));
 app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");

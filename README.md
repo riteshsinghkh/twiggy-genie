@@ -64,7 +64,9 @@ Microphone input and spoken replies depend on browser support. Browser speech se
 
 ## Deployment
 
-The local app runs directly on Node. The Railway configuration selects Railpack, starts npm start and checks /healthz. For a personal free deployment, select the public repository in Railway, attach a [persistent volume](https://docs.railway.com/volumes/reference) at /store, set DB_PATH=/store/twiggy.db and HOST=0.0.0.0, then generate a domain. Set PUBLIC_ORIGIN to its HTTPS origin without a trailing slash. If unset, the server uses https:// followed by RAILWAY_PUBLIC_DOMAIN. Use one instance and check free usage limits before activating. No hosted URL has been verified.
+The local app runs directly on Node. The Railway configuration selects Railpack, starts npm start and checks /healthz. Use one instance with a [persistent volume](https://docs.railway.com/volumes/reference) mounted at `/store`. Set `DB_PATH=/store/twiggy.db` and `HOST=0.0.0.0`, then generate a Railway domain. Set `PUBLIC_ORIGIN` to the HTTPS origin without a trailing slash. If unset, the server uses HTTPS with `RAILWAY_PUBLIC_DOMAIN`. Check the [free plan allowance](https://docs.railway.com/pricing/plans) before activating.
+
+Run `npm run verify -- https://YOUR-DOMAIN` against your own deployment. This checks the homepage, health, authentication, eight MCP tools, allergy guardrail, one-time approval and Genie chat. It creates a temporary test identity, cancels its simulated order and revokes the token. The SQLite database retains the test order.
 
 ## Get a test token and connect
 

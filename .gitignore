@@ -3,3 +3,5 @@ node_modules/
 .env*
 .DS_Store
 twiggy-genie.zip
+
+hosted-twiggy/

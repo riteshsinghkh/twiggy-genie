@@ -1,0 +1,9 @@
+.git/
+node_modules/
+hosted-twiggy/
+.env*
+*.db*
+*.pem
+*.zip
+.DS_Store
+optional/

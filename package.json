@@ -11,7 +11,8 @@
     "inspector": "node inspector.js",
     "checkout": "node checkout.smoke.js",
     "shopping": "node shopping.smoke.js",
-    "tracking": "node tracking.smoke.js"
+    "tracking": "node tracking.smoke.js",
+    "verify": "node verify-live.js"
   },
   "keywords": [],
   "author": "Ritesh (riteshsinghkh)",
