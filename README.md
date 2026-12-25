@@ -2,6 +2,16 @@
 
 A food-ordering demo for six Indian cities. Genie and external MCP clients share one authenticated commerce service. Orders and deliveries are simulated. No payment or real delivery occurs.
 
+## Live demo
+
+[Open Genie](https://twiggy-genie-production-47e419d9.up.railway.app) · [Check server health](https://twiggy-genie-production-47e419d9.up.railway.app/healthz)
+
+- **Streamable HTTP MCP endpoint** — `https://twiggy-genie-production-47e419d9.up.railway.app/mcp`
+- **Create a test identity** — `POST https://twiggy-genie-production-47e419d9.up.railway.app/api/eval/token`
+- **Source** — [riteshsinghkh/twiggy-genie](https://github.com/riteshsinghkh/twiggy-genie)
+
+Use fictional details for the public demo. The browser requires sign-in before checkout. Graders can use the bearer token below directly. Opening the MCP URL in a browser without a token will return an authentication error.
+
 ## Contributor
 
 [Ritesh (@riteshsinghkh)](https://github.com/riteshsinghkh)
@@ -73,20 +83,22 @@ Run `npm run verify -- https://YOUR-DOMAIN` against your own deployment. This ch
 Each POST returns a new isolated user and a JSON object with a token field. Use the exact city spelling from [the dataset](data/README.md). Diet options are veg, jain, eggetarian and nonveg. Budget defaults to ₹500.
 
 ```sh
-TOKEN=$(curl -fsS http://127.0.0.1:3000/api/eval/token \
+BASE=https://twiggy-genie-production-47e419d9.up.railway.app
+# For local testing, use BASE=http://127.0.0.1:3000
+TOKEN=$(curl -fsS "$BASE/api/eval/token" \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
   | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).token')
 
-npx -y @modelcontextprotocol/inspector --cli http://127.0.0.1:3000/mcp \
+npx -y @modelcontextprotocol/inspector --cli "$BASE/mcp" \
   --transport http --header "Authorization: Bearer $TOKEN" --method tools/list
 
-npx -y @modelcontextprotocol/inspector --cli http://127.0.0.1:3000/mcp \
+npx -y @modelcontextprotocol/inspector --cli "$BASE/mcp" \
   --transport http --header "Authorization: Bearer $TOKEN" \
   --method tools/call --tool-name get_menu --tool-arg restaurant_id=R001
 ```
 
-The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send the bearer header on every request. Inspector CLI successfully called view_cart in a disposable session. Run `npm run inspector` to reproduce it with npx.
+The authenticated Streamable HTTP endpoint accepts stateless POST requests. Send the bearer header on every request. Inspector CLI successfully called view_cart in a disposable session. Run `npm run inspector` locally or `npm run inspector -- "$BASE"` against the hosted endpoint. The live deployment was verified with the official MCP Inspector CLI and the eight-tool test in `verify-live.js`.
 
 | Tool | Arguments and behaviour |
 |---|---|
